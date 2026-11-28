@@ -56,6 +56,10 @@ export function analyzePivotPoint(analyzeData, data, line, regim) {
     let scenariosID = [];
     let magnetism = "";
 
+    // Залипання: один сигнал на епізод
+    const STICKY_COOLDOWN = 6;   // свічок без залипання = кінець епізоду
+    const stickyLast = {};       // ключ рівня -> { i, level } остання свічка із залипанням
+
     // Починаємо аналіз не з line.start (бо тепер ліній багато), а з індексу, де доступні prev, cur, next
     // Обираємо розумний початок на основі видимої області графіка (або першого елемента з історії)
     let startIndex = Math.max(1, line.history[0]?.start || 1);
@@ -71,33 +75,27 @@ export function analyzePivotPoint(analyzeData, data, line, regim) {
         // Якщо для цього часу ще немає півота (наприклад, графік пішов глибше в історію, ніж ми прорахували)
         if (!activeLevels) continue;
 
-        // --- ПЕРЕВІРКА НА ЛИПКИЙ ПРОБІЙ ---
-        let stickyFound = false;
+        // --- ЗАЛИПАННЯ: один сигнал на епізод, інші сценарії не глушимо ---
         for (const config of levelConfigs) {
             const levelVal = activeLevels[config.key];
-            
-            // Якщо ваша функція checkPivotSticky приймає об'єкт з рівнями, передайте activeLevels замість line
             const sticky = checkPivotSticky(i, data, levelVal);
 
-            if (sticky.isSticky) {      
-                magnetism = config.mag;
+            if (!sticky.isSticky) continue;
 
-                if (sticky.entrySide === "ABOVE") {
-                    previousID = currentID;
-                    currentID = config.upID;
-                    scenariosID.push({time: cur.time, id: config.upID});
-                } else {
-                    previousID = currentID;
-                    currentID = config.downID;
-                    scenariosID.push({time: cur.time, id: config.downID});
-                }
-                
-                stickyFound = true;
-                break;
+            magnetism = config.mag;
+
+            // Новий епізод: раніше не було, або рівень змінився (новий півот), або пауза довша за кулдаун
+            const last = stickyLast[config.key];
+            const isNewEpisode = !last || last.level !== levelVal || (i - last.i) > STICKY_COOLDOWN;
+            stickyLast[config.key] = { i: i, level: levelVal };
+
+            if (isNewEpisode) {
+                const stickyID = sticky.entrySide === "ABOVE" ? config.upID : config.downID;
+                previousID = currentID;
+                currentID = stickyID;
+                scenariosID.push({time: cur.time, id: stickyID});
             }
         }
-
-        if (stickyFound) continue;
 
         // Зверніть увагу: якщо getClosestHorizontalLevel очікує об'єкт з усіма рівнями (firstResistance і т.д.), 
         // передаємо йому activeLevels замість line.
@@ -109,29 +107,31 @@ export function analyzePivotPoint(analyzeData, data, line, regim) {
             previousID = currentID;
             currentID = "U3011";
             scenariosID.push({time: cur.time, id: "U3011"});
-            magnetism = "Максимальна ( Шорт )";
+            magnetism = "Максимальна";
         }   
             
         if (isBodyCrossedDown(prev, cur, next, pp, pp, pp)) {
             previousID = currentID;
             currentID = "U3004";
             scenariosID.push({time: cur.time, id: "U3004"});
-            magnetism = "Максимальна ( Лонг )";
+            magnetism = "Максимальна";
         }
 
+        // ФІКС: DownToUp (ціна над рівнем) = "зверху з торканням" -> U3032
         if (isRetestDownToUp(prev, cur, next, pp, pp, pp)) {
-            previousID = currentID;
-            currentID = "U3018";
-            scenariosID.push({time: cur.time, id: "U3018"});
-            magnetism = "Максимальна ( Лонг )";
-            markerRetest.push({ time: cur.time, position: "belowBar", color: "#1f07ff", shape: "arrowUp", text: "PR PP", size: 2});
-        }
-            
-        if (isRetestUpToDown(prev, cur, next, pp, pp, pp)) {
             previousID = currentID;
             currentID = "U3032";
             scenariosID.push({time: cur.time, id: "U3032"});
-            magnetism = "Максимальна ( Шорт )";
+            magnetism = "Максимальна";
+            markerRetest.push({ time: cur.time, position: "belowBar", color: "#1f07ff", shape: "arrowUp", text: "PR PP", size: 2});
+        }
+            
+        // ФІКС: UpToDown (ціна під рівнем) = "знизу з торканням" -> U3018
+        if (isRetestUpToDown(prev, cur, next, pp, pp, pp)) {
+            previousID = currentID;
+            currentID = "U3018";
+            scenariosID.push({time: cur.time, id: "U3018"});
+            magnetism = "Максимальна";
             markerRetest.push({ time: cur.time, position: "aboveBar", color: "#1f07ff", shape: "arrowDown", text: "PR PP", size: 2});
         }
 
@@ -140,13 +140,13 @@ export function analyzePivotPoint(analyzeData, data, line, regim) {
                 previousID = currentID;
                 currentID = "U3039";
                 scenariosID.push({time: cur.time, id: "U3039"});
-                magnetism = "Максимальна ( Шорт )";
+                magnetism = "Максимальна";
                 markerApproachAndRebound.push({ time: cur.time, position: "belowBar", color: "#1f07ff", shape: "arrowUp", text: "PFR PP", size: 2});
             } else if (cur.high < pp) { 
                 previousID = currentID;
                 currentID = "U3025";
                 scenariosID.push({time: cur.time, id: "U3025"});
-                magnetism = "Максимальна ( Лонг )";
+                magnetism = "Максимальна";
                 markerApproachAndRebound.push({ time: cur.time, position: "aboveBar", color: "#1f07ff", shape: "arrowDown", text: "PFR PP", size: 2});
             }
         }
@@ -169,16 +169,16 @@ export function analyzePivotPoint(analyzeData, data, line, regim) {
 
         if (isRetestDownToUp(prev, cur, next, r1, r1, r1)) {
             previousID = currentID;
-            currentID = "U3019";
-            scenariosID.push({time: cur.time, id: "U3019"});
+            currentID = "U3033";
+            scenariosID.push({time: cur.time, id: "U3033"});
             magnetism = "Висока ( Шорт )";
             markerRetest.push({ time: cur.time, position: "belowBar", color: "#1f07ff", shape: "arrowUp", text: "PR R1", size: 2});
         }
             
         if (isRetestUpToDown(prev, cur, next, r1, r1, r1)) {
             previousID = currentID;
-            currentID = "U3033";
-            scenariosID.push({time: cur.time, id: "U3033"});
+            currentID = "U3019";
+            scenariosID.push({time: cur.time, id: "U3019"});
             magnetism = "Висока ( Шорт )";
             markerRetest.push({ time: cur.time, position: "aboveBar", color: "#1f07ff", shape: "arrowDown", text: "PR R1", size: 2});
         }
@@ -217,16 +217,16 @@ export function analyzePivotPoint(analyzeData, data, line, regim) {
 
         if (isRetestDownToUp(prev, cur, next, r2, r2, r2)) {
             previousID = currentID;
-            currentID = "U3020";
-            scenariosID.push({time: cur.time, id: "U3020"});
+            currentID = "U3034";
+            scenariosID.push({time: cur.time, id: "U3034"});
             magnetism = "Середня ( Шорт )";
             markerRetest.push({ time: cur.time, position: "belowBar", color: "#1f07ff", shape: "arrowUp", text: "PR R2", size: 2});
         }
             
         if (isRetestUpToDown(prev, cur, next, r2, r2, r2)) {
             previousID = currentID;
-            currentID = "U3034";
-            scenariosID.push({time: cur.time, id: "U3034"});
+            currentID = "U3020";
+            scenariosID.push({time: cur.time, id: "U3020"});
             magnetism = "Середня ( Шорт )";
             markerRetest.push({ time: cur.time, position: "aboveBar", color: "#1f07ff", shape: "arrowDown", text: "PR R2", size: 2});
         }
@@ -265,16 +265,16 @@ export function analyzePivotPoint(analyzeData, data, line, regim) {
 
         if (isRetestDownToUp(prev, cur, next, r3, r3, r3)) {
             previousID = currentID;
-            currentID = "U3021";
-            scenariosID.push({time: cur.time, id: "U3021"});
+            currentID = "U3035";
+            scenariosID.push({time: cur.time, id: "U3035"});
             magnetism = "Низька ( Шорт )";
             markerRetest.push({ time: cur.time, position: "belowBar", color: "#1f07ff", shape: "arrowUp", text: "PR R3", size: 2});
         }
             
         if (isRetestUpToDown(prev, cur, next, r3, r3, r3)) {
             previousID = currentID;
-            currentID = "U3035";
-            scenariosID.push({time: cur.time, id: "U3035"});
+            currentID = "U3021";
+            scenariosID.push({time: cur.time, id: "U3021"});
             magnetism = "Низька ( Шорт )";
             markerRetest.push({ time: cur.time, position: "aboveBar", color: "#1f07ff", shape: "arrowDown", text: "PR R3", size: 2});
         }
@@ -313,16 +313,16 @@ export function analyzePivotPoint(analyzeData, data, line, regim) {
 
         if (isRetestDownToUp(prev, cur, next, s1, s1, s1)) {
             previousID = currentID;
-            currentID = "U3017";
-            scenariosID.push({time: cur.time, id: "U3017"});
+            currentID = "U3031";
+            scenariosID.push({time: cur.time, id: "U3031"});
             magnetism = "Висока ( Лонг )";
             markerRetest.push({ time: cur.time, position: "belowBar", color: "#1f07ff", shape: "arrowUp", text: "PR S1", size: 2});
         }
             
         if (isRetestUpToDown(prev, cur, next, s1, s1, s1)) {
             previousID = currentID;
-            currentID = "U3031";
-            scenariosID.push({time: cur.time, id: "U3031"});
+            currentID = "U3017";
+            scenariosID.push({time: cur.time, id: "U3017"});
             magnetism = "Висока ( Лонг )";
             markerRetest.push({ time: cur.time, position: "aboveBar", color: "#1f07ff", shape: "arrowDown", text: "PR S1", size: 2});
         }
@@ -361,16 +361,16 @@ export function analyzePivotPoint(analyzeData, data, line, regim) {
 
         if (isRetestDownToUp(prev, cur, next, s2, s2, s2)) {
             previousID = currentID;
-            currentID = "U3016";
-            scenariosID.push({time: cur.time, id: "U3016"});
+            currentID = "U3030";
+            scenariosID.push({time: cur.time, id: "U3030"});
             magnetism = "Середня ( Лонг )";
             markerRetest.push({ time: cur.time, position: "belowBar", color: "#1f07ff", shape: "arrowUp", text: "PR S2", size: 2});
         }
             
         if (isRetestUpToDown(prev, cur, next, s2, s2, s2)) {
             previousID = currentID;
-            currentID = "U3030";
-            scenariosID.push({time: cur.time, id: "U3030"});
+            currentID = "U3016";
+            scenariosID.push({time: cur.time, id: "U3016"});
             magnetism = "Середня ( Лонг )";
             markerRetest.push({ time: cur.time, position: "aboveBar", color: "#1f07ff", shape: "arrowDown", text: "PR S2", size: 2});
         }
@@ -409,16 +409,16 @@ export function analyzePivotPoint(analyzeData, data, line, regim) {
 
         if (isRetestDownToUp(prev, cur, next, s3, s3, s3)) {
             previousID = currentID;
-            currentID = "U3015";
-            scenariosID.push({time: cur.time, id: "U3015"});
+            currentID = "U3029";
+            scenariosID.push({time: cur.time, id: "U3029"});
             magnetism = "Низька ( Лонг )";
             markerRetest.push({ time: cur.time, position: "belowBar", color: "#1f07ff", shape: "arrowUp", text: "PR S3", size: 2});
         }
             
         if (isRetestUpToDown(prev, cur, next, s3, s3, s3)) {
             previousID = currentID;
-            currentID = "U3029";
-            scenariosID.push({time: cur.time, id: "U3029"});
+            currentID = "U3015";
+            scenariosID.push({time: cur.time, id: "U3015"});
             magnetism = "Низька ( Лонг )";
             markerRetest.push({ time: cur.time, position: "aboveBar", color: "#1f07ff", shape: "arrowDown", text: "PR S3", size: 2});
         }
@@ -542,21 +542,30 @@ export function getPriceZoneWithPercentPP(cur, activeLevels) {
 export const checkPivotSticky = (startIndex, dataKlines, levelValue, range = 6, threshold = 4) => {
     if (!levelValue || levelValue === 0 || startIndex < range) return { isSticky: false };
 
+    // Поточна свічка сама має торкатись рівня, інакше сигнал спізнюється
+    const curCandle = dataKlines[startIndex];
+    if (levelValue < curCandle.low || levelValue > curCandle.high) return { isSticky: false };
+
     let touches = 0;
+    let firstTouch = startIndex;
     for (let k = 0; k < range; k++) {
-        // Відновлено знак мінуса
         const candle = dataKlines[startIndex - k];
-        if (levelValue >= candle.low && levelValue <= candle.high) touches++;
+        if (levelValue >= candle.low && levelValue <= candle.high) {
+            touches++;
+            firstTouch = startIndex - k; // йдемо назад, тож останній запис = найстарша свічка кластера
+        }
     }
 
     if (touches < threshold) return { isSticky: false };
 
-    // Визначаємо сторону входу (контекст перед залипанням)
-    const contextCandle = dataKlines[startIndex - range]; // Відновлено знак мінуса
+    // Сторона входу: остання свічка ДО кластера, яка не торкалась рівня
+    let ctx = firstTouch - 1;
+    while (ctx > 0 && levelValue >= dataKlines[ctx].low && levelValue <= dataKlines[ctx].high) ctx--;
+    const contextCandle = dataKlines[ctx];
     const contextPrice = (contextCandle.open + contextCandle.close) / 2;
     const entrySide = contextPrice > levelValue ? "ABOVE" : "BELOW";
 
-    return { isSticky: true, entrySide };
+    return { isSticky: true, entrySide, touches };
 };
 
 export function checkCurrentTouch(data, activeLevels) {

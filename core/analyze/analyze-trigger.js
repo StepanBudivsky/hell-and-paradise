@@ -144,6 +144,8 @@ export function analyzeTrigger(analyzeData, zoneGroups, dataKlines) {
     analyzeData.main.previousIDs = previous;
     analyzeData.main.currentIDs = latest;
 
+    analyzeData.additional.touching.currentID = "B1000";
+
     if (touchingInfo === "Торкання рівня 30 зверху") {
         analyzeData.additional.touching.currentID = "B2001";
     }
