@@ -1,5 +1,8 @@
+import { findMacdDivergences } from "../indecators/find-macd-segments.js";
 import { calculateSlopeAngle, getLatestAndPreviousScenarios } from "../lib/mathematical-func.js";
 
+// divergenceData залишено в сигнатурі, щоб не ламати виклики; для сигналів він більше не використовується
+// (ним можна далі користуватись лише для зафарбовування на графіку)
 export function analyzeMACD(analyzeData, macd, signal, histogramData, divergenceData, dataKlines) {
   if (!histogramData || histogramData.length === 0) return;
 
@@ -9,21 +12,10 @@ export function analyzeMACD(analyzeData, macd, signal, histogramData, divergence
 
   let markerSaucer = [];
 
-  // Допоміжна функція для перевірки дивергенції
-  // Повертає індекс останньої свічки дивергенції, якщо вона знайдена
-  const getDivergenceEndIndex = (startIndex) => {
-    if (divergenceData[startIndex].color === "transparent") return null;
-    
-    let lastIndex = startIndex;
-    for (let j = startIndex; j < divergenceData.length; j++) {
-      if (divergenceData[j].color !== "transparent") {
-        lastIndex = j;
-      } else {
-        break; // Колір зник — дивергенція закінчилася
-      }
-    }
-    return lastIndex;
-  };
+  // Дивергенції з перевіркою ціни. index = свічка ПІДТВЕРДЖЕННЯ (сигнал уже існує на її закритті)
+  const divergences = findMacdDivergences(histogramData, dataKlines);
+  const divergenceByIndex = new Map();
+  for (const d of divergences) divergenceByIndex.set(d.index, d);
 
   let totalHistogram = 0;
 
@@ -57,41 +49,14 @@ export function analyzeMACD(analyzeData, macd, signal, histogramData, divergence
       }
     }
 
-    // 1. ПЕРЕВІРКА НА ДИВЕРГЕНЦІЮ ТА СКІП
-    const divergenceEnd = getDivergenceEndIndex(i);
-    if (divergenceEnd !== null) {
-      const isBullish = divergenceData[i].value < 0;
-      
-      // 5
-      if (isBullish && dataKlines[i].low > dataKlines[divergenceEnd].low && histogramData[i].value < histogramData[divergenceEnd].value) {
-        previousID = currentID;
-        currentID = "U2005";
-        i = divergenceEnd + 1; // Пропускаємо свічки до кінця дивергенції
-        scenariosID.push({time: dataKlines[i].time, id: "U2005"});
-        continue; 
-      } 
-      // 6
-      if (!isBullish && dataKlines[i].high < dataKlines[divergenceEnd].high && histogramData[i].value > histogramData[divergenceEnd].value) {
-        previousID = currentID;
-        currentID = "U2006";
-        i = divergenceEnd + 1; // Пропускаємо свічки до кінця дивергенції
-        scenariosID.push({time: dataKlines[i].time, id: "U2006"});
-        continue; 
-      }
-      
-      i = divergenceEnd + 1; // Пропускаємо свічки до кінця дивергенції
-      // 7 i 8
-      if (isBullish) {
-        previousID = currentID;
-        currentID = "U2007";
-        scenariosID.push({time: dataKlines[i].time, id: "U2007"});
-      } else {
-        previousID = currentID;
-        currentID = "U2008";
-        scenariosID.push({time: dataKlines[i].time, id: "U2008"});
-      }
-      
-      continue; 
+    // 1. ДИВЕРГЕНЦІЯ (з перевіркою ціни). Інші сценарії на цій свічці НЕ пропускаємо.
+    const div = divergenceByIndex.get(i);
+    if (div) {
+      // 5 (бичача) / 6 (ведмежа)
+      const divID = div.type === "bullish" ? "U2005" : "U2006";
+      previousID = currentID;
+      currentID = divID;
+      scenariosID.push({time: histogramData[i].time, id: divID});
     }
 
     // Перевіряємо на рикошет саме в момент перетину нуля
