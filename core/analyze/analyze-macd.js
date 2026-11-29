@@ -17,13 +17,15 @@ export function analyzeMACD(analyzeData, macd, signal, histogramData, divergence
   const divergenceByIndex = new Map();
   for (const d of divergences) divergenceByIndex.set(d.index, d);
 
-  let totalHistogram = 0;
-
-  for (let i = 0; i < histogramData.length; i++) {
-    totalHistogram += Math.abs(histogramData[i].value);
+  // ФЛЕТ: поріг рахуємо по ковзному вікну МИНУЛИХ значень (без майбутнього),
+  // префіксні суми дають середнє |гістограми| за вікно за O(1)
+  const FLAT_AVG_WINDOW = 100;
+  const FLAT_WARMUP = 20;       // перші свічки не оцінюємо: середнє ще нестабільне
+  const prefixAbs = [0];
+  for (let k = 0; k < histogramData.length; k++) {
+    prefixAbs.push(prefixAbs[k] + Math.abs(histogramData[k].value));
   }
-
-  const averageHistogram = totalHistogram / (histogramData.length - 1);
+  let wasFlat = false;
 
   for (let i = 1; i < histogramData.length; i++) {
     const prev = histogramData[i - 1].value;
@@ -39,15 +41,16 @@ export function analyzeMACD(analyzeData, macd, signal, histogramData, divergence
     const curSignal = signal[i].value;
     const nextSignal = i + 1 < signal.length ? signal[i + 1].value : null;
 
-    const isFlat = checkFlat(histogramData, histogramData.length - 1, averageHistogram);
-    // 11
-    if (isFlat) {
-      if (currentID !== "U2011") {
-        previousID = currentID;
-        currentID = "U2011";
-        scenariosID.push({time: dataKlines[i].time, id: "U2011"});
-      }
+    // 11: флет рахуємо для ПОТОЧНОЇ свічки і пишемо сигнал один раз — на початку флету
+    const flatFrom = Math.max(0, i - FLAT_AVG_WINDOW + 1);
+    const avgAbs = (prefixAbs[i + 1] - prefixAbs[flatFrom]) / (i + 1 - flatFrom);
+    const isFlat = i >= FLAT_WARMUP && checkFlat(histogramData, i, avgAbs);
+    if (isFlat && !wasFlat) {
+      previousID = currentID;
+      currentID = "U2011";
+      scenariosID.push({time: dataKlines[i].time, id: "U2011"});
     }
+    wasFlat = isFlat;
 
     // 1. ДИВЕРГЕНЦІЯ (з перевіркою ціни). Інші сценарії на цій свічці НЕ пропускаємо.
     const div = divergenceByIndex.get(i);
@@ -67,11 +70,11 @@ export function analyzeMACD(analyzeData, macd, signal, histogramData, divergence
         if (bounce.type === "BULLISH_BOUNCE") {
             previousID = currentID;
             currentID = "U2012";
-            scenariosID.push({time: dataKlines[i].time, id: "U2012"});
+            scenariosID.push({time: dataKlines[i + bounce.skip].time, id: "U2012"});
         } else { // 2
             previousID = currentID;
             currentID = "U2013";
-            scenariosID.push({time: dataKlines[i].time, id: "U2013"});
+            scenariosID.push({time: dataKlines[i + bounce.skip].time, id: "U2013"});
         }
 
         i += bounce.skip; // Пропускаємо ці свічки, щоб не дублювати аналіз
@@ -118,34 +121,39 @@ export function analyzeMACD(analyzeData, macd, signal, histogramData, divergence
     }
 
     // 1
-    if (prevMacd <= prevSignal && curMacd >= curSignal && curMacd < 0 && curSignal < 0) {
+    if (prevMacd < prevSignal && curMacd >= curSignal && curMacd < 0 && curSignal < 0) {
       previousID = currentID;
       currentID = "U2014";
       scenariosID.push({time: dataKlines[i].time, id: "U2014"});
     } 
 
     // 2
-    if (prevMacd >= prevSignal && curMacd <= curSignal && curMacd > 0 && curSignal > 0) {
+    if (prevMacd > prevSignal && curMacd <= curSignal && curMacd > 0 && curSignal > 0) {
       previousID = currentID;
       currentID = "U2015";
       scenariosID.push({time: dataKlines[i].time, id: "U2015"});
     }
 
     // 3
-    if (prevMacd <= prevSignal && curMacd >= curSignal && curMacd > 0 && curSignal > 0) {
+    if (prevMacd < prevSignal && curMacd >= curSignal && curMacd > 0 && curSignal > 0) {
       previousID = currentID;
       currentID = "U2016";
       scenariosID.push({time: dataKlines[i].time, id: "U2016"});
     }
 
     // 4
-    if (prevMacd >= prevSignal && curMacd <= curSignal && curMacd < 0 && curSignal < 0) {
+    if (prevMacd > prevSignal && curMacd <= curSignal && curMacd < 0 && curSignal < 0) {
       previousID = currentID;
       currentID = "U2017";
       scenariosID.push({time: dataKlines[i].time, id: "U2017"});
     }
 
-    if (nextMacd && nextSignal && Math.abs(prevMacd - prevSignal) > Math.abs(curMacd - curSignal) && Math.abs(curMacd - curSignal) < Math.abs(nextMacd - nextSignal)) {
+    const dPrev = prevMacd - prevSignal;
+    const dCur = curMacd - curSignal;
+    const dNext = (nextMacd !== null && nextSignal !== null) ? nextMacd - nextSignal : null;
+
+    // зближення без перетину: знак різниці однаковий на prev, cur, next
+    if (dNext !== null && dPrev * dCur > 0 && dCur * dNext > 0 && Math.abs(dPrev) > Math.abs(dCur) && Math.abs(dCur) < Math.abs(dNext)) {
       // 5
       if (nextSignal > curSignal) {
         previousID = currentID;
