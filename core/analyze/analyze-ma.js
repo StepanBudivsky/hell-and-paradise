@@ -18,109 +18,39 @@ export function analyzeMA(analyzeData, dataMA10, dataMA30, dataBucketMA10, dataB
     let countFakeRetestMA10 = 0;
     let countFakeRetestMA30 = 0;
 
-    let totalDifference = 0;
-    let count = 0;
+    // ФІКС: стан положення ціни відносно MA (U9001-U9006). Сигнал пишемо тільки коли стан ЗМІНИВСЯ,
+    // а не на кожній свічці тренду
+    let lastPriceState = null;
 
-    for (let j = 0; j < dataMA30.length; j++) {
-        const indexMA10 = j + (ma30Offset - ma10Offset); 
-
-        if (dataMA10[indexMA10]) {
-            const diff = Math.abs(dataMA10[indexMA10].value - dataMA30[j].value);
-            totalDifference += diff;
-            count++;
-        }
+    // ФІКС: середня відстань MA10-MA30 рахується по ковзному вікну МИНУЛИХ свічок
+    // (було: по всьому масиву, тобто з майбутнім). dataMA[m] відповідає свічці m + (offset - 1)
+    const GAP_AVG_WINDOW = 100;
+    const gapPrefix = [0];
+    const gapCountPrefix = [0];
+    for (let k = 0; k < dataKlines.length; k++) {
+        const m10 = dataMA10[k - (ma10Offset - 1)]?.value;
+        const m30 = dataMA30[k - (ma30Offset - 1)]?.value;
+        const valid = m10 !== undefined && m30 !== undefined;
+        gapPrefix.push(gapPrefix[k] + (valid ? Math.abs(m10 - m30) : 0));
+        gapCountPrefix.push(gapCountPrefix[k] + (valid ? 1 : 0));
     }
+    // середня відстань за вікно, що закінчується на свічці c (включно)
+    const rollingAvgGap = (c) => {
+        const from = Math.max(0, c - GAP_AVG_WINDOW + 1);
+        const cnt = gapCountPrefix[c + 1] - gapCountPrefix[from];
+        return cnt > 0 ? (gapPrefix[c + 1] - gapPrefix[from]) / cnt : 0;
+    };
 
-    const averageDiff = count > 0 ? (totalDifference / count) : 0;
+    // ФІКС: косічка, флет і подвійний пробій тепер рахуються ТІЛЬКИ по минулому (без сканування вперед)
+    const PIGTAIL_WINDOW = 10;          // вікно в свічках
+    const PIGTAIL_CROSSES = 3;          // скільки перетинів MA10/MA30 у вікні
+    const DOUBLE_BREAKOUT_WINDOW = 4;   // скільки свічок після пробою MA10 чекаємо пробій MA30
+    let recentCrosses = [];             // перетини MA10/MA30 за останні PIGTAIL_WINDOW свічок
+    let lastMa10Break = null;           // останній пробій тіла через MA10 { idx, direction }
+    let wasFlat = false;                // чи був флет на попередній свічці (сигнал лише на початку)
 
 
     for (let i = 31; i < dataKlines.length; i++) {
-
-        // Перевірка на "Косічку" (переплетення ліній) 10 точок перевірка
-        const pigtail = checkPigtailPattern(i, dataKlines, dataMA10, dataMA30, { ma10Offset, ma30Offset });
-
-        if (pigtail && pigtail.isPigtail) {
-            // if (!currentSituation.startsWith("Косічка")) {
-            //     previousSituation = currentSituation;
-            // }
-            i = pigtail.skipToIndex;
-
-            if (pigtail.lastCross === "Golden Cross") {
-                previousID = currentID;
-                currentID = "U9009";
-                scenariosID.push({time: dataKlines[i].time, id: "U9009"});
-            } else {
-                previousID = currentID;
-                currentID = "U9010";
-                scenariosID.push({time: dataKlines[i].time, id: "U9010"});
-            }
-
-            countFakeRetestMA10 = 0;
-            countFakeRetestMA30 = 0;
-
-            markerRetestMA10 = [];
-            markerApproachAndReboundMA10 = [];
-            markerRetestMA30 = [];
-            markerApproachAndReboundMA30 = [];
-
-            continue;
-        }
-
-        // Перевіряємо на ФЛЕТ (поріг 3 торкання з 5 свічок)
-        const flatStatus = checkFlatRange(i, dataKlines, dataMA10, dataMA30, { ma10Offset, ma30Offset }, 3);
-        
-        if (flatStatus.isFlat) {
-            previousID = currentID;
-            currentID = "U9014";
-
-            i = flatStatus.skipToIndex; // Пропускаємо 5 свічок
-
-            scenariosID.push({time: dataKlines[i].time, id: "U9014"});
-
-            countFakeRetestMA10 = 0;
-            countFakeRetestMA30 = 0;
-
-            markerRetestMA10 = [];
-            markerApproachAndReboundMA10 = [];
-            markerRetestMA30 = [];
-            markerApproachAndReboundMA30 = [];
-
-            continue; 
-        }
-
-        // Якщо НЕ флет, перевіряємо ПОДВІЙНИЙ ПРОБІЙ
-        const double = checkDoubleBreakout(i, dataKlines, dataMA10, dataMA30, { ma10Offset, ma30Offset });
-
-        if (double) {
-            if (!double.candlesDelayed) {
-                markerAllInOnePoint = [{ time: double.time, position: 'inBar', color: '#000000', shape: 'circle', size: 1, }];
-            }
-
-            // Якщо пробій на тій самій свічці (k=0), то skipToIndex === i, 
-            // ми нічого не пропускаємо, просто фіксуємо потужний сигнал.
-            // Якщо k > 0, ми "перестрибуємо" проміжні свічки.
-            i = double.skipToIndex; 
-
-            if (double.direction === "знизу верх") { 
-                previousID = currentID;
-                currentID = "U9017";
-                scenariosID.push({time: dataKlines[i].time, id: "U9017"});
-            } else { 
-                previousID = currentID;
-                currentID = "U9018";
-                scenariosID.push({time: dataKlines[i].time, id: "U9018"});
-            }
-
-            countFakeRetestMA10 = 0;
-            countFakeRetestMA30 = 0;
-
-            markerRetestMA10 = [];
-            markerApproachAndReboundMA10 = [];
-            markerRetestMA30 = [];
-            markerApproachAndReboundMA30 = [];
-
-            continue;
-        }
 
         const prev = dataKlines[i - 2];
         const cur = dataKlines[i - 1];
@@ -136,6 +66,117 @@ export function analyzeMA(analyzeData, dataMA10, dataMA30, dataBucketMA10, dataB
         const next30 = i - ma30Offset + 1 < dataMA30.length ? dataMA30[i - ma30Offset + 1].value : null;
 
         if (!prev10 || !prev30) continue;
+
+        // ——— Пам'ять про минуле (оновлюється на КОЖНІЙ свічці, до будь-яких continue) ———
+
+        // перетини MA10/MA30 для косічки
+        // (визначення перетину те саме, що в U9007/U9008: строго з боку prev, щоб рівність не давала хибних перетинів)
+        if (prev10 < prev30 && curr10 >= curr30) {
+            recentCrosses.push({ idx: i, type: "Golden Cross" });
+        } else if (prev10 > prev30 && curr10 <= curr30) {
+            recentCrosses.push({ idx: i, type: "Death Cross" });
+        }
+        while (recentCrosses.length > 0 && recentCrosses[0].idx <= i - PIGTAIL_WINDOW) {
+            recentCrosses.shift();
+        }
+
+        // пробій тіла через MA10 для подвійного пробою
+        // ФІКС: напрямок за справжнім переходом: тіло містить MA І закриття по той бік (isBodyCrossed* сам лише фільтрує тренд highs/lows,
+        // тому для внутрішньої свічки обидві функції могли бути істинними одночасно)
+        let direction10 = null;
+        if (isBodyCrossedUp(prev, cur, next, prev10, curr10, next10) && cur.close > curr10) {
+            direction10 = "знизу верх";
+        } else if (isBodyCrossedDown(prev, cur, next, prev10, curr10, next10) && cur.close < curr10) {
+            direction10 = "зверху вниз";
+        }
+        if (direction10) lastMa10Break = { idx: i, direction: direction10 };
+
+        // ——— КОСІЧКА: PIGTAIL_CROSSES перетинів за останні PIGTAIL_WINDOW свічок ———
+        if (recentCrosses.length >= PIGTAIL_CROSSES) {
+            const lastCross = recentCrosses[recentCrosses.length - 1].type;
+            recentCrosses = []; // наступну косічку рахуємо з нуля
+
+            previousID = currentID;
+            currentID = lastCross === "Golden Cross" ? "U9009" : "U9010";
+            scenariosID.push({time: dataKlines[i].time, id: currentID});
+
+            countFakeRetestMA10 = 0;
+            countFakeRetestMA30 = 0;
+
+            markerRetestMA10 = [];
+            markerApproachAndReboundMA10 = [];
+            markerRetestMA30 = [];
+            markerApproachAndReboundMA30 = [];
+
+            continue;
+        }
+
+        // ——— ФЛЕТ (поріг 3 торкання з 5 останніх свічок, що закінчуються на i) ———
+        const flatStatus = checkFlatRange(i, dataKlines, dataMA10, dataMA30, { ma10Offset, ma30Offset }, 3);
+
+        if (flatStatus.isFlat) {
+            // сигнал лише на початку флету, поки він триває — решту сценаріїв ігноруємо
+            if (!wasFlat) {
+                previousID = currentID;
+                currentID = "U9014";
+                scenariosID.push({time: dataKlines[i].time, id: "U9014"});
+            }
+            wasFlat = true;
+
+            countFakeRetestMA10 = 0;
+            countFakeRetestMA30 = 0;
+
+            markerRetestMA10 = [];
+            markerApproachAndReboundMA10 = [];
+            markerRetestMA30 = [];
+            markerApproachAndReboundMA30 = [];
+
+            continue; 
+        }
+        wasFlat = false;
+
+        // ——— ПОДВІЙНИЙ ПРОБІЙ: пробій MA30 у тому ж напрямку, що й недавній пробій MA10 ———
+        if (lastMa10Break && i - lastMa10Break.idx <= DOUBLE_BREAKOUT_WINDOW) {
+            const isUp = lastMa10Break.direction === "знизу верх";
+
+            // ФІКС: пробій MA30 у тому ж напрямку (справжній перехід) і закриття свічки ЗА ОБОМА MA
+            const crossed30 = isUp
+                ? isBodyCrossedUp(prev, cur, next, prev30, curr30, next30) && cur.close > curr30
+                : isBodyCrossedDown(prev, cur, next, prev30, curr30, next30) && cur.close < curr30;
+            const closedBeyondBoth = isUp
+                ? cur.close > Math.max(curr10, curr30)
+                : cur.close < Math.min(curr10, curr30);
+            const isDouble = crossed30 && closedBeyondBoth;
+
+            if (isDouble) {
+                // маркер лише якщо обидва пробої на тій самій свічці
+                if (lastMa10Break.idx === i) {
+                    markerAllInOnePoint = [{ time: cur.time, position: 'inBar', color: '#000000', shape: 'circle', size: 1, }];
+                }
+
+                if (lastMa10Break.direction === "знизу верх") { 
+                    previousID = currentID;
+                    currentID = "U9017";
+                    scenariosID.push({time: dataKlines[i].time, id: "U9017"});
+                } else { 
+                    previousID = currentID;
+                    currentID = "U9018";
+                    scenariosID.push({time: dataKlines[i].time, id: "U9018"});
+                }
+
+                lastMa10Break = null; // пробій "використано"
+
+                countFakeRetestMA10 = 0;
+                countFakeRetestMA30 = 0;
+
+                markerRetestMA10 = [];
+                markerApproachAndReboundMA10 = [];
+                markerRetestMA30 = [];
+                markerApproachAndReboundMA30 = [];
+
+                continue;
+            }
+        }
 
         if (isRetestBounce(prev, cur, next, prev10, curr10, next10)) {
             countFakeRetestMA10++;
@@ -172,60 +213,35 @@ export function analyzeMA(analyzeData, dataMA10, dataMA30, dataBucketMA10, dataB
         }
 
         // Визначаємо умови для великої відстані заздалегідь для зручності
+        const averageDiff = rollingAvgGap(i - 1);
         const isBigGap = Math.abs(curr10 - curr30) >= averageDiff;
 
         // 2 i 4
         if (cur.high < curr10 && cur.high < curr30) {
-            let newSituation = "";
-            
-            // if (isBigGap) {
-            //     newSituation = "U9004";
-            //     scenariosID.push({time: dataKlines[i].time, id: "U9004"});
-            // } else {
-            //     newSituation = "U9002";
-            //     scenariosID.push({time: dataKlines[i].time, id: "U9002"});
-            // }
+            // ФІКС: новий стан = ID; сигнал лише якщо стан змінився (раніше порівнювали з "" і писали на кожній свічці)
+            const newState = isBigGap ? "U9004" : "U9002"; // 4 : 2
 
-            // Оновлюємо стани тільки якщо назва ситуації дійсно змінилася
-            if (currentID !== newSituation) {
-                if (isBigGap) { // 4
-                    previousID = currentID;
-                    currentID = "U9004";
-                    scenariosID.push({time: dataKlines[i].time, id: "U9004"});
-                } else { // 2
-                    previousID = currentID;
-                    currentID = "U9002";
-                    scenariosID.push({time: dataKlines[i].time, id: "U9002"});
-                }
+            if (lastPriceState !== newState) {
+                previousID = currentID;
+                currentID = newState;
+                scenariosID.push({time: dataKlines[i].time, id: newState});
+                lastPriceState = newState;
             }
         } 
         // 1 i 3
         else if (cur.low > curr10 && cur.low > curr30) {
-            let newSituation = "";
-            
-            // if (isBigGap) {
-            //     newSituation = "U9003";
-            //     scenariosID.push({time: dataKlines[i].time, id: "U9003"});
-            // } else {
-            //     newSituation = "U9001";
-            //     scenariosID.push({time: dataKlines[i].time, id: "U9001"});
-            // }
+            const newState = isBigGap ? "U9003" : "U9001"; // 3 : 1
 
-            if (currentID !== newSituation) {
-                if (isBigGap) { // 3
-                    previousID = currentID;
-                    currentID = "U9003";
-                    scenariosID.push({time: dataKlines[i].time, id: "U9003"});
-                } else { // 1
-                    previousID = currentID;
-                    currentID = "U9001";
-                    scenariosID.push({time: dataKlines[i].time, id: "U9001"});
-                }
+            if (lastPriceState !== newState) {
+                previousID = currentID;
+                currentID = newState;
+                scenariosID.push({time: dataKlines[i].time, id: newState});
+                lastPriceState = newState;
             }
         }
 
         // 7
-        if (prev10 <= prev30 && curr10 >= curr30) {
+        if (prev10 < prev30 && curr10 >= curr30) {
             previousID = currentID;
             currentID = "U9007";
             scenariosID.push({time: dataKlines[i].time, id: "U9007"});
@@ -241,7 +257,7 @@ export function analyzeMA(analyzeData, dataMA10, dataMA30, dataBucketMA10, dataB
         } 
 
         // 8
-        if (prev10 >= prev30 && curr10 <= curr30) {
+        if (prev10 > prev30 && curr10 <= curr30) {
             previousID = currentID;
             currentID = "U9008";
             scenariosID.push({time: dataKlines[i].time, id: "U9008"});
@@ -255,17 +271,19 @@ export function analyzeMA(analyzeData, dataMA10, dataMA30, dataBucketMA10, dataB
 
             continue;
         }
-        // 5
-        if (cur.low > curr30 && cur.high < curr10 && currentID !== "U9005") {
+        // 5 (ФІКС: дедуп за станом, а не за currentID, який змінюють інші сигнали)
+        if (cur.low > curr30 && cur.high < curr10 && lastPriceState !== "U9005") {
             previousID = currentID;
             currentID = "U9005";
             scenariosID.push({time: dataKlines[i].time, id: "U9005"});
+            lastPriceState = "U9005";
         }
         // 6
-        if (cur.low > curr10 && cur.high < curr30 && currentID !== "U9006") {
+        if (cur.low > curr10 && cur.high < curr30 && lastPriceState !== "U9006") {
             previousID = currentID;
             currentID = "U9006";    
             scenariosID.push({time: dataKlines[i].time, id: "U9006"});    
+            lastPriceState = "U9006";
         }
         // пружина
         if (cur.low <= curr10 && cur.high >= curr10 && cur.low <= curr30 && cur.high >= curr30) {
@@ -274,15 +292,15 @@ export function analyzeMA(analyzeData, dataMA10, dataMA30, dataBucketMA10, dataB
             scenariosID.push({time: dataKlines[i].time, id: "U9013"}); 
             markerAllInOnePoint = [{ time: cur.time, position: 'inBar', color: '#000000', shape: 'circle', size: 1, }];
         }
-        // пружина лонг c.close >= c.open ? "#26a69a" : "#f23645"
-        if (prev.low <= prev10 && prev.high >= prev10 && prev.low <= prev30 && prev.high >= prev30 && cur.close >= cur.open) {
+        // пружина лонг: свічка зелена (строго, doji не рахуємо) і закрилась ВИЩЕ обох MA
+        if (prev.low <= prev10 && prev.high >= prev10 && prev.low <= prev30 && prev.high >= prev30 && cur.close > cur.open && cur.close > Math.max(curr10, curr30)) {
             previousID = currentID;
             currentID = "U9027";
             scenariosID.push({time: dataKlines[i].time, id: "U9027"}); 
             markerAllInOnePoint = [{ time: cur.time, position: 'inBar', color: '#000000', shape: 'circle', size: 1, }];
         }   
-        // пружина шорт 
-        if (prev.low <= prev10 && prev.high >= prev10 && prev.low <= prev30 && prev.high >= prev30 && cur.close <= cur.open) {
+        // пружина шорт: свічка червона (строго) і закрилась НИЖЧЕ обох MA
+        if (prev.low <= prev10 && prev.high >= prev10 && prev.low <= prev30 && prev.high >= prev30 && cur.close < cur.open && cur.close < Math.min(curr10, curr30)) {
             previousID = currentID;
             currentID = "U9028";
             scenariosID.push({time: dataKlines[i].time, id: "U9028"}); 
@@ -323,19 +341,21 @@ export function analyzeMA(analyzeData, dataMA10, dataMA30, dataBucketMA10, dataB
         // --- Перевірка для MA10 ---
 
         // 1. Рітест підтримки MA10 (Відскок ВГОРУ)
+        // ФІКС: ціна над лінією = "зверху з торканням" = U9020 (було U9019)
         if (isRetestDownToUp(prev, cur, next, prev10, curr10, next10)) {
             previousID = currentID;
-            currentID = "U9019";
-            scenariosID.push({time: dataKlines[i].time, id: "U9019"}); 
+            currentID = "U9020";
+            scenariosID.push({time: dataKlines[i].time, id: "U9020"}); 
             // countFakeRetestMA10 = 0;
             markerRetestMA10.push({ time: cur.time, position: "belowBar", color: "#aaaaaa", shape: "arrowUp", text: "R10", size: 2});
         }
 
         // 2. Рітест опору MA10 (Відскок ВНИЗ)
+        // ФІКС: ціна під лінією = "знизу з торканням" = U9019 (було U9020)
         if (isRetestUpToDown(prev, cur, next, prev10, curr10, next10)) {
             previousID = currentID;
-            currentID = "U9020";
-            scenariosID.push({time: dataKlines[i].time, id: "U9020"}); 
+            currentID = "U9019";
+            scenariosID.push({time: dataKlines[i].time, id: "U9019"}); 
             // countFakeRetestMA10 = 0;
             markerRetestMA10.push({ time: cur.time, position: "aboveBar", color: "#aaaaaa", shape: "arrowDown", text: "R10", size: 2});
         }
@@ -343,19 +363,21 @@ export function analyzeMA(analyzeData, dataMA10, dataMA30, dataBucketMA10, dataB
         // --- Перевірка для MA30 ---
 
         // 1. Рітест підтримки MA30 (Відскок ВГОРУ)
+        // ФІКС: ціна над лінією = "зверху з торканням" = U9022 (було U9021)
         if (isRetestDownToUp(prev, cur, next, prev30, curr30, next30)) {
             previousID = currentID;
-            currentID = "U9021";
-            scenariosID.push({time: dataKlines[i].time, id: "U9021"}); 
+            currentID = "U9022";
+            scenariosID.push({time: dataKlines[i].time, id: "U9022"}); 
             // countFakeRetestMA30 = 0;
             markerRetestMA30.push({ time: cur.time, position: "belowBar", color: "#aaaaaa", shape: "arrowUp", text: "R30", size: 2});
         }
 
         // 2. Рітест опору MA30 (Відскок ВНИЗ)
+        // ФІКС: ціна під лінією = "знизу з торканням" = U9021 (було U9022)
         if (isRetestUpToDown(prev, cur, next, prev30, curr30, next30)) {
             previousID = currentID;
-            currentID = "U9022";
-            scenariosID.push({time: dataKlines[i].time, id: "U9022"});
+            currentID = "U9021";
+            scenariosID.push({time: dataKlines[i].time, id: "U9021"});
             // countFakeRetestMA30 = 0;
             markerRetestMA30.push({ time: cur.time, position: "aboveBar", color: "#aaaaaa", shape: "arrowDown", text: "R30", size: 2});
         }
@@ -527,59 +549,6 @@ export const isBodyCrossedDown = (prev, cur, next, mPrev, mCurr, mNext) => {
     );
 };
 
-const checkDoubleBreakout = (currentIndex, dataKlines, dataMA10, dataMA30, offsets) => {
-    const { ma10Offset, ma30Offset } = offsets;
-    
-    // 1. Дані для поточної свічки (пробій MA10)
-    const prev = dataKlines[currentIndex - 2];
-    const cur = dataKlines[currentIndex - 1];
-    const next = dataKlines[currentIndex];
-
-    const p10 = dataMA10[currentIndex - ma10Offset - 1]?.value;
-    const c10 = dataMA10[currentIndex - ma10Offset]?.value;
-    const n10 = dataMA10[currentIndex - ma10Offset + 1]?.value;
-
-    if (!prev || !cur || !next || !p10 || !c10 || !n10) return null;
-
-    // Визначаємо напрямок пробою MA10
-    let direction = null;
-    if (isBodyCrossedUp(prev, cur, next, p10, c10, n10)) direction = "знизу верх";
-    if (isBodyCrossedDown(prev, cur, next, p10, c10, n10)) direction = "зверху вниз";
-
-    if (!direction) return null;
-
-    // 2. Шукаємо пробій MA30 починаючи з ЦІЄЇ Ж свічки (k = 0)
-    for (let k = 0; k <= 4; k++) {
-        const checkIdx = currentIndex + k;
-        if (checkIdx >= dataKlines.length - 1) break;
-
-        const bPrev = dataKlines[checkIdx - 2]; // Попередній для поточної перевірки
-        const bCur = dataKlines[checkIdx - 1];  // Поточна свічка в циклі пошуку
-        const bNext = dataKlines[checkIdx];      // Наступна свічка
-
-        const p30 = dataMA30[checkIdx - ma30Offset - 1]?.value;
-        const c30 = dataMA30[checkIdx - ma30Offset]?.value;
-        const n30 = dataMA30[checkIdx - ma30Offset + 1]?.value;
-
-        if (!bPrev || !bCur || !bNext || !p30 || !c30 || !n30) continue;
-
-        const isDouble = direction === "знизу верх" 
-            ? isBodyCrossedUp(bPrev, bCur, bNext, p30, c30, n30)
-            : isBodyCrossedDown(bPrev, bCur, bNext, p30, c30, n30);
-
-        if (isDouble) {
-            return {
-                skipToIndex: checkIdx,
-                time: bCur.time,
-                direction: direction,
-                candlesDelayed: k // скільки свічок пройшло (0 - на тій самій)
-            };
-        }
-    }
-
-    return null;
-};
-
 /**
  * Рітест підтримки (Відскок вгору)
  * prev був вище лінії, cur торкнувся фітилем, next має low вище лінії
@@ -657,19 +626,21 @@ export const isRetestBounce = (prev, cur, next, mPrev, mCurr, mNext) => {
     // (Додав distCur < distPrev * 0.8 щоб відсікти паралельний рух)
 };
 
-const checkFlatRange = (startIndex, dataKlines, dataMA10, dataMA30, offsets, threshold = 3) => {
+// ФЛЕТ: 5 останніх свічок, що ЗАКІНЧУЮТЬСЯ на endIndex (endIndex-4 ... endIndex). Тільки минуле.
+const checkFlatRange = (endIndex, dataKlines, dataMA10, dataMA30, offsets, threshold = 3) => {
     const { ma10Offset, ma30Offset } = offsets;
     let ma10Touches = 0;
     let ma30Touches = 0;
 
-    // Перевіряємо 5 свічок, починаючи з переданої (i, i+1, i+2, i+3, i+4)
     for (let k = 0; k < 5; k++) {
-        const checkIdx = startIndex + k;
-        if (checkIdx >= dataKlines.length) break;
+        const checkIdx = endIndex - k;
+        if (checkIdx < 0) break;
 
         const candle = dataKlines[checkIdx];
-        const m10 = dataMA10[checkIdx - ma10Offset]?.value;
-        const m30 = dataMA30[checkIdx - ma30Offset]?.value;
+        // ФІКС зсуву: dataMA[m] відповідає свічці m + (offset - 1), тому для свічки checkIdx беремо checkIdx - offset + 1
+        // (було checkIdx - offset, тобто MA попередньої свічки)
+        const m10 = dataMA10[checkIdx - ma10Offset + 1]?.value;
+        const m30 = dataMA30[checkIdx - ma30Offset + 1]?.value;
 
         if (!m10 || !m30) continue;
 
@@ -684,69 +655,9 @@ const checkFlatRange = (startIndex, dataKlines, dataMA10, dataMA30, offsets, thr
         }
     }
 
-    // Якщо хоча б одна з ліній "прошила" свічки більше ніж 'threshold' разів
-    if (ma10Touches >= threshold && ma30Touches >= threshold) {
-        return {
-            isFlat: true,
-            skipToIndex: startIndex + 4, // Пропускаємо цей діапазон
-            ma10Touches,
-            ma30Touches
-        };
-    }
-
-    return { isFlat: false };
-};
-
-const checkPigtailPattern = (startIndex, dataKlines, dataMA10, dataMA30, offsets) => {
-    const { ma10Offset, ma30Offset } = offsets;
-    let crossCount = 0;
-    let lastCrossType = null; // Зберігатиме "GOLDEN" або "DEATH"
-    const lookAhead = 10;
-
-    // Перевірка довжини масивів
-    if (
-        startIndex + lookAhead >= dataMA10.length || 
-        startIndex + lookAhead >= dataMA30.length ||
-        startIndex + lookAhead >= dataKlines.length
-    ) {
-        return null;
-    }
-
-    for (let k = 0; k < lookAhead; k++) {
-        const idx = startIndex + k;
-
-        const curr10 = dataMA10[idx - ma10Offset]?.value;
-        const prev10 = dataMA10[idx - ma10Offset - 1]?.value;
-        const curr30 = dataMA30[idx - ma30Offset]?.value;
-        const prev30 = dataMA30[idx - ma30Offset - 1]?.value;
-
-        if (curr10 === undefined || prev10 === undefined || curr30 === undefined || prev30 === undefined) {
-            continue;
-        }
-
-        // Логіка визначення перетинів
-        const isGolden = prev10 <= prev30 && curr10 > curr30;
-        const isDeath = prev10 >= prev30 && curr10 < curr30;
-
-        if (isGolden) {
-            crossCount++;
-            lastCrossType = "Golden Cross";
-        } else if (isDeath) {
-            crossCount++;
-            lastCrossType = "Death Cross";
-        }
-
-        // Якщо назбирали 3 перетини
-        if (crossCount >= 3) {
-            return {
-                isPigtail: true,
-                skipToIndex: idx,
-                crosses: crossCount,
-                time: dataKlines[idx].time,
-                lastCross: lastCrossType // Повертаємо останній зафіксований тип
-            };
-        }
-    }
-
-    return null; 
+    return {
+        isFlat: ma10Touches >= threshold && ma30Touches >= threshold,
+        ma10Touches,
+        ma30Touches
+    };
 };

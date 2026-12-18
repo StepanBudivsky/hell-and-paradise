@@ -3,13 +3,16 @@ import { calculateSlopeAngle, getLatestAndPreviousScenarios } from "../lib/mathe
 export function analyzeRSI(analyzeData, rsiData, divergence) {
   // analyzeData.additional.zoneTightness.color = "#ffffff";
 
-  if (!rsiData || rsiData.length < 2) return;
+  if (!rsiData || rsiData.length < 2) {
+    // порожній результат тієї самої форми, щоб виклик не падав на деструктуризації
+    return { oversoldZone: { start: 1, end: 1, min: 1 }, overboughtZone: { start: 1, end: 1, max: 1 }, markerRetest: [] };
+  }
 
   // ——— Сектори та пороги ———
   const LEVELS = { L30: 30, L50: 50, L70: 70 };
   const TOUCH_TOL = 3;   // наскільки близько вважати "наближення/торкання"3
-  const FAKE_LOOKAHEAD = 2; // скільки свічок дивимось вперед для фейкового пробою
-  let skipUntil = -1;
+  const FAKE_LOOKAHEAD = 2; // скільки свічок ПІСЛЯ пробою чекаємо повернення (фейк), рахуємо лише по минулому
+  const MIN_BOUNCE = 1;     // наскільки (пунктів RSI) наступна свічка має відійти від рівня, щоб відскок вважався підтвердженим
 
   const oversoldZone = { start: 1, end: 1, min: 1};
   const overboughtZone = { start: 1, end: 1, max: 1};
@@ -29,12 +32,13 @@ export function analyzeRSI(analyzeData, rsiData, divergence) {
     const noCross = (prev > level === side) && (next > level === side);
     if (!noCross) return false;
 
-    const isVShape = (distPrev + distNext) / 2 > distCur;
     const isClose = distCur <= tolerance;
     const isSignificant = distCur < (distPrev * 0.7); // підхід має бути чітким
-    const strongBounce = distNext > distCur; // підтвердження відскоку наступною свічкою
+    // підтвердження відскоку наступною свічкою: відійшла від рівня щонайменше на MIN_BOUNCE
+    // (isVShape прибрано: він випливає з isSignificant + strongBounce)
+    const strongBounce = distNext >= distCur + MIN_BOUNCE;
 
-    return isVShape && isClose && isSignificant && strongBounce;
+    return isClose && isSignificant && strongBounce;
   };
 
   // ——— Результати ———
@@ -44,15 +48,32 @@ export function analyzeRSI(analyzeData, rsiData, divergence) {
 
   let markerRetest = [];
 
+  // ——— ФЕЙК-ПРОБОЇ без заглядання вперед ———
+  // Пробій рівня пишеться ОДРАЗУ на свічці i (як було б наживо). Якщо протягом FAKE_LOOKAHEAD свічок RSI
+  // повертається за рівень, не виходячи за допуск, на свічці повернення пишеться ОКРЕМИЙ сигнал фейку.
+  const pendingFakes = [];
+
+  const registerFake = (idx, curValue, level, up, fakeID) => {
+    // Поточна свічка вже вилетіла за межі допуску — це НЕ кандидат на фейк
+    if (up && curValue > level + TOUCH_TOL) return;
+    if (!up && curValue < level - TOUCH_TOL) return;
+
+    pendingFakes.push({
+      startIdx: idx,
+      level: level,
+      up: up,
+      id: fakeID,
+      // знімок зони до пробою, щоб скасувати її зміну, якщо пробій виявиться фейком
+      zone: level === LEVELS.L70 ? { ...overboughtZone } : (level === LEVELS.L30 ? { ...oversoldZone } : null)
+    });
+  };
+
   // ——— Проходимо весь масив і фіксуємо останню релевантну подію ———
   for (let i = 1; i < rsiData.length; i++) {
 
-    if (i <= skipUntil) {
-      continue; // Пропускаємо цю ітерацію, бо вона частина фейкового пробою
-    }
-
     // Шукаємо, чи є для поточного індексу запис у масиві дивергенцій
-    const currentDiv = divergence.find(d => d.index === i);
+    // (index = свічка підтвердження, тож сигнал відомий саме на цій свічці)
+    const currentDiv = divergence?.find(d => d.index === i);
     if (currentDiv) {
         if (currentDiv.type === "bearish") {
             previousID = currentID;
@@ -69,93 +90,54 @@ export function analyzeRSI(analyzeData, rsiData, divergence) {
     const cur = rsiData[i].value;
     const next = i + 1 < rsiData.length ? rsiData[i + 1].value : null;
 
-    const lookLimit = Math.min(i + FAKE_LOOKAHEAD, rsiData.length - 1);
+    // --- ПЕРЕВІРКА ОЧІКУВАНИХ ФЕЙКІВ: чи повернувся RSI за рівень на цій свічці ---
+    let fakeReturned = false;
+    for (let p = pendingFakes.length - 1; p >= 0; p--) {
+      const pf = pendingFakes[p];
+      let outcome = null; // "real" — справжній пробій, "fake" — повернення
 
-    // --- ФУНКЦІЯ ПЕРЕВІРКИ ПОВЕРНЕННЯ (ФЕЙКУ) ---
-    const checkFake = (targetLevel, directionUp) => {
-      // 1. Якщо поточна свічка вже вилетіла за межі допуску — це НЕ фейк
-      if (directionUp && cur > targetLevel + TOUCH_TOL) return -1;
-      if (!directionUp && cur < targetLevel - TOUCH_TOL) return -1;
+      if (pf.up) {
+        if (cur > pf.level + TOUCH_TOL) outcome = "real";       // вилетіла за допуск — це НЕ фейк
+        else if (cur < pf.level) outcome = "fake";              // повернулась під рівень
+      } else {
+        if (cur < pf.level - TOUCH_TOL) outcome = "real";
+        else if (cur > pf.level) outcome = "fake";
+      }
 
-      let revertedIndex = -1;
-      for (let j = i + 1; j <= lookLimit; j++) {
-        const val = rsiData[j].value;
-        // 2. Якщо в процесі "очікування" ціна вилетіла за допуск — це НЕ фейк
-        if (directionUp) {
-          if (val > targetLevel + TOUCH_TOL) return -1; 
-          if (val < targetLevel) return j;
-        } else {
-          if (val < targetLevel - TOUCH_TOL) return -1;
-          if (val > targetLevel) return j;
+      if (outcome === "fake") {
+        previousID = currentID;
+        currentID = pf.id;
+        scenariosID.push({time: rsiData[i].time, id: pf.id});
+
+        // скасовуємо зміну зони, яку зробив пробій
+        if (pf.zone) {
+          Object.assign(pf.level === LEVELS.L70 ? overboughtZone : oversoldZone, pf.zone);
         }
+        fakeReturned = true;
       }
-      return -1;
-    };
 
-    // Зценарії фейк пробою
+      // прибираємо: вирішилось (real/fake) або вийшов час очікування
+      if (outcome !== null || i - pf.startIdx >= FAKE_LOOKAHEAD) {
+        pendingFakes.splice(p, 1);
+      }
+    }
+
+    // Свічка повернення належить фейку: решту сценаріїв на ній не рахуємо
+    if (fakeReturned) continue;
+
+    // Реєструємо кандидатів на фейк (до зміни зон нижче, щоб зберегти знімок)
     // 1)
-    if (crossedUp(prev, cur, LEVELS.L70)) {
-      const fIndex = checkFake(LEVELS.L70, true);
-      if (fIndex !== -1) {
-        previousID = currentID;
-        currentID = "U4012"; 
-        scenariosID.push({time: rsiData[i].time, id: "U4012"});
-        skipUntil = fIndex; continue;
-      }
-    }
-
+    if (crossedUp(prev, cur, LEVELS.L70)) registerFake(i, cur, LEVELS.L70, true, "U4012");
     // 9)
-    if (crossedDown(prev, cur, LEVELS.L70)) {
-      const fIndex = checkFake(LEVELS.L70, false);
-      if (fIndex !== -1) {
-        previousID = currentID;
-        currentID = "U4013"; 
-        scenariosID.push({time: rsiData[i].time, id: "U4013"});
-        skipUntil = fIndex; continue;
-      }
-    }
-
+    if (crossedDown(prev, cur, LEVELS.L70)) registerFake(i, cur, LEVELS.L70, false, "U4013");
     // 10)
-    if (crossedUp(prev, cur, LEVELS.L30)) {
-      const fIndex = checkFake(LEVELS.L30, true);
-      if (fIndex !== -1) {
-        previousID = currentID;
-        currentID = "U4019";
-        scenariosID.push({time: rsiData[i].time, id: "U4019"});
-        skipUntil = fIndex; continue;
-      }
-    }
-
+    if (crossedUp(prev, cur, LEVELS.L30)) registerFake(i, cur, LEVELS.L30, true, "U4019");
     // 2)
-    if (crossedDown(prev, cur, LEVELS.L30)) {
-      const fIndex = checkFake(LEVELS.L30, false);
-      if (fIndex !== -1) {
-        previousID = currentID;
-        currentID = "U4020";
-        scenariosID.push({time: rsiData[i].time, id: "U4020"});
-        skipUntil = fIndex; continue;
-      }
-    }
+    if (crossedDown(prev, cur, LEVELS.L30)) registerFake(i, cur, LEVELS.L30, false, "U4020");
     // 4)
-    if (crossedUp(prev, cur, LEVELS.L50)) {
-      const fIndex = checkFake(LEVELS.L50, true);
-      if (fIndex !== -1) {
-        previousID = currentID;
-        currentID = "U4006";
-        scenariosID.push({time: rsiData[i].time, id: "U4006"});
-        skipUntil = fIndex; continue;
-      }
-    }
+    if (crossedUp(prev, cur, LEVELS.L50)) registerFake(i, cur, LEVELS.L50, true, "U4006");
     // 3)
-    if (crossedDown(prev, cur, LEVELS.L50)) {
-      const fIndex = checkFake(LEVELS.L50, false);
-      if (fIndex !== -1) {
-        previousID = currentID;
-        currentID = "U4005"; 
-        scenariosID.push({time: rsiData[i].time, id: "U4005"});
-        skipUntil = fIndex; continue;
-      }
-    }
+    if (crossedDown(prev, cur, LEVELS.L50)) registerFake(i, cur, LEVELS.L50, false, "U4005");
 
 
     // 1) Пробої рівнів 
@@ -220,7 +202,7 @@ export function analyzeRSI(analyzeData, rsiData, divergence) {
     // Рівень 70
     if (isRSIRetestBounce(prev, cur, next, LEVELS.L70, TOUCH_TOL)) {
       markerRetest.push ({ time: rsiData[i].time, position: 'inBar', color: '#000000', shape: 'circle', size: 1, });
-      if (cur < 70) {
+      if (cur <= 70) { // cur == 70 вважаємо "знизу": так само рахує isRSIRetestBounce (side = cur > level)
         previousID = currentID;
         currentID = "U4010"; 
         scenariosID.push({time: rsiData[i].time, id: "U4010"});  
@@ -232,7 +214,7 @@ export function analyzeRSI(analyzeData, rsiData, divergence) {
     }
 
     // Рівень 50
-    if (isRSIRetestBounce(prev, cur, next, LEVELS.L50, 2)) { // для 50 менший допуск
+    if (isRSIRetestBounce(prev, cur, next, LEVELS.L50, TOUCH_TOL)) { // допуск 3, як в описах U4003/U4004 (53-50 / 47-50) і для фейків
       markerRetest.push ({ time: rsiData[i].time, position: 'inBar', color: '#000000', shape: 'circle', size: 1, });
       if (cur > 50) {
         previousID = currentID;
@@ -346,7 +328,7 @@ export function analyzeRSI(analyzeData, rsiData, divergence) {
     }
 
     // №17 Рітест 70 знизу без торкання [cite: 10]
-    if (isRSIRetestBounce(p, c, n, 70, 3) && c < 70) {
+    if (isRSIRetestBounce(p, c, n, 70, 3) && c <= 70) {
       analyzeData.additional.ritest.currentID = "B1019";
       analyzeData.additional.ritest.valueX = candlesAgo;
       retestFound = true; break;
@@ -368,21 +350,21 @@ export function analyzeRSI(analyzeData, rsiData, divergence) {
     analyzeData.additional.trend.valueX = rsiAngle;
   }
 
+  // end не перезаписуємо: у відкритої зони він уже = останній індекс (ставиться при вході),
+  // у закритої = індекс виходу. Межа включна (<=), щоб остання свічка активної зони теж могла бути min/max.
   oversoldZone.min = oversoldZone.start
-  for (let i = oversoldZone.start + 1; i < oversoldZone.end; i++) {
+  for (let i = oversoldZone.start + 1; i <= oversoldZone.end; i++) {
     if(rsiData[oversoldZone.min].value > rsiData[i].value) {
       oversoldZone.min = i;
     } 
   }
-  oversoldZone.end = rsiData.length - 1;
 
   overboughtZone.max = overboughtZone.start
-  for (let i = overboughtZone.start + 1; i < overboughtZone.end; i++) {
+  for (let i = overboughtZone.start + 1; i <= overboughtZone.end; i++) {
     if(rsiData[overboughtZone.max].value < rsiData[i].value) {
       overboughtZone.max = i;
     } 
   }
-  overboughtZone.end = rsiData.length - 1;
 
   return {oversoldZone, overboughtZone, markerRetest};
 }
@@ -408,7 +390,8 @@ function getRSIZoneInfo(rsiData, currentIndex) {
     let pointsInZone = 0;
     for (let i = currentIndex; i >= 0; i--) {
         const prevVal = rsiData[i].value;
-        if (prevVal >= min && prevVal <= max) {
+        // ті самі межі, що й вище: [min, max), а остання зона включає 100
+        if (prevVal >= min && (max === 100 ? prevVal <= max : prevVal < max)) {
             pointsInZone++;
         } else {
             break; // Вийшли за межі зони — зупиняємо підрахунок

@@ -25,112 +25,128 @@ const isAdvancedPeak = (prev, cur, next, type, tolerance = 10) => {
 };
 
 /**
- * Знаходить всі дивергенції RSI, перевіряючи для кожного піку наступні 10 піків.
+ * Каузальний пошук дивергенцій RSI з перевіркою ціни.
+ *
+ * Ведмежа: два СУСІДНІ піки RSI, другий нижчий щонайменше на rsiDiffMin і не нижче bearishMinRsi,
+ *          а максимум ціни біля другого піка ВИЩИЙ, ніж біля першого.
+ * Бича:    дві СУСІДНІ впадини RSI, друга вища щонайменше на rsiDiffMin і не вище bullishMaxRsi,
+ *          а мінімум ціни біля другої впадини НИЖЧИЙ, ніж біля першої.
+ *
+ * Пік на свічці k стає відомим на закритті свічки k+1 (потрібен наступний бар).
+ * Тому confirmIndex = k+1 — саме на цій свічці сигнал уже існує і саме її індекс/час
+ * використовує аналізатор RSI. Майбутнє не використовується.
  */
 function findAllRSIDivergences(
   rsiData,
   priceData,
   {
-    rsiAmplitude = 2,     // Чутливість до локальних екстремумів
-    rsiDiffMin = 3,      // Мінімальна різниця RSI для дивергенції
-    priceDiffMin = 0.1    // Мінімальна різниця ціни
+    rsiDiffMin = 3,           // Мінімальна різниця RSI між піками
+    priceDiffMinPct = 0.0005, // Ціна має зробити новий екстремум мінімум на 0.05% (відсоток, а не абсолют)
+    bearishMinRsi = 60,       // Ведмежа: другий пік RSI не нижче цього значення
+    bullishMaxRsi = 40,       // Бича: друга впадина RSI не вище цього значення
+    minPeakGap = 3,           // Піки ближче за стільки свічок зливаємо (лишається екстремальніший)
+    maxPeakGap = 40           // Піки далі за стільки свічок не порівнюємо
   } = {}
 ) {
-  if (!Array.isArray(rsiData) || !Array.isArray(priceData) || rsiData.length < 20) {
-    return { bearish: [], bullish: [] };
-  }
-
-  // 0️⃣ Швидка мапа для ціни
-  const priceByTime = new Map();
-  for (const c of priceData) {
-    priceByTime.set(c.time, c);
-  }
-
-  // 1️⃣ Знаходимо абсолютно всі локальні піки та впадини
-  const peaks = [];   // Для Bearish (максимуми)
-  const troughs = []; // Для Bullish (мінімуми)
-
-  for (let i = 1; i < rsiData.length - 1; i++) {
-    const prev = rsiData[i - 1].value;
-    const curr = rsiData[i].value;
-    const next = rsiData[i + 1].value;
-
-    // Локальний максимум (Peak)
-    if (curr > prev && curr > next) {
-      peaks.push({ ...rsiData[i], index: i });
-    }
-    // Локальний мінімум (Trough)
-    if (curr < prev && curr < next) {
-      troughs.push({ ...rsiData[i], index: i });
-    }
-  }
-
   const results = {
     bearish: [],
     bullish: []
   };
 
-  // Хелпер для отримання ціни
-  const getPricePoint = (rsiPoint, type) => {
-    const candle = priceByTime.get(rsiPoint.time);
-    if (!candle) return null;
-    return {
-      time: candle.time,
-      value: type === "bearish" ? candle.high : candle.low,
-      candle
-    };
-  };
-
-  // 2️⃣ Пошук ВЕДМЕЖИХ дивергенцій (Bearish)
-  // Для кожного піку i перевіряємо наступні 10 піків (j)
-  for (let i = 0; i < peaks.length; i++) {
-    const r1 = peaks[i];
-    const p1 = getPricePoint(r1, "bearish");
-    if (!p1) continue;
-
-    const limit = Math.min(i + 16, peaks.length); // Наступні 10 піків
-    for (let j = i + 1; j < limit; j++) {
-      const r2 = peaks[j];
-      const p2 = getPricePoint(r2, "bearish");
-      if (!p2) continue;
-
-      // Умова Bearish: Ціна робить Higher High (p2 > p1), а RSI — Lower High (r2 < r1)
-      const rsiDiff = r1.value - r2.value;
-      const priceDiff = p2.value - p1.value;
-
-      if (rsiDiff >= rsiDiffMin && priceDiff >= priceDiffMin) {
-        results.bearish.push({
-          type: "bearish",
-          rsiPoints: [r1, r2],
-          pricePoints: [p1, p2]
-        });
-      }
-    }
+  if (!Array.isArray(rsiData) || !Array.isArray(priceData) || rsiData.length < 20) {
+    return results;
   }
 
-  // 3️⃣ Пошук БИЧИХ дивергенцій (Bullish)
-  // Для кожної впадини i перевіряємо наступні 10 впадин (j)
-  for (let i = 0; i < troughs.length; i++) {
-    const r1 = troughs[i];
-    const p1 = getPricePoint(r1, "bullish");
-    if (!p1) continue;
+  // Індекс свічки за часом (RSI може бути коротшим за свічки, тому не покладаємось на однакові індекси)
+  const priceIdxByTime = new Map();
+  for (let i = 0; i < priceData.length; i++) {
+    priceIdxByTime.set(priceData[i].time, i);
+  }
 
-    const limit = Math.min(i + 16, troughs.length);
-    for (let j = i + 1; j < limit; j++) {
-      const r2 = troughs[j];
-      const p2 = getPricePoint(r2, "bullish");
-      if (!p2) continue;
+  // Екстремум ціни у вікні [idx-1, idx+1] навколо піка RSI (idx+1 — свічка підтвердження, вона вже відома)
+  const pricePointAround = (rsiPoint, type) => {
+    const pi = priceIdxByTime.get(rsiPoint.time);
+    if (pi === undefined) return null;
 
-      // Умова Bullish: Ціна робить Lower Low (p2 < p1), а RSI — Higher Low (r2 > r1)
-      const rsiDiff = r2.value - r1.value;
-      const priceDiff = p1.value - p2.value;
+    const from = Math.max(0, pi - 1);
+    const to = Math.min(priceData.length - 1, pi + 1);
 
-      if (rsiDiff >= rsiDiffMin && priceDiff >= priceDiffMin) {
-        results.bullish.push({
-          type: "bullish",
-          rsiPoints: [r1, r2],
-          pricePoints: [p1, p2]
-        });
+    let best = null;
+    for (let j = from; j <= to; j++) {
+      const candle = priceData[j];
+      const v = type === "bearish" ? candle.high : candle.low;
+      if (best === null || (type === "bearish" ? v > best.value : v < best.value)) {
+        best = { time: candle.time, value: v, candle };
+      }
+    }
+    return best;
+  };
+
+  let lastPeak = null;   // останній прийнятий пік RSI
+  let lastTrough = null; // остання прийнята впадина RSI
+
+  for (let c = 2; c < rsiData.length; c++) { // c = свічка підтвердження
+    const k = c - 1;                         // кандидат на пік/впадину
+    const prev = rsiData[k - 1].value;
+    const cur = rsiData[k].value;
+    const next = rsiData[c].value;
+
+    // ——— Локальний максимум (Peak) → ведмежа ———
+    if (cur > prev && cur > next) {
+      const peak = { ...rsiData[k], index: k };
+
+      if (lastPeak && k - lastPeak.index < minPeakGap) {
+        // Надто близько до попереднього піка: лишаємо екстремальніший, сигналу немає
+        if (cur > lastPeak.value) lastPeak = peak;
+      } else {
+        if (lastPeak && k - lastPeak.index <= maxPeakGap) {
+          const rsiDiff = lastPeak.value - cur;
+
+          if (rsiDiff >= rsiDiffMin && cur >= bearishMinRsi) {
+            const p1 = pricePointAround(lastPeak, "bearish");
+            const p2 = pricePointAround(peak, "bearish");
+
+            // Ціна робить Higher High, а RSI — Lower High
+            if (p1 && p2 && p2.value > p1.value * (1 + priceDiffMinPct)) {
+              results.bearish.push({
+                type: "bearish",
+                rsiPoints: [lastPeak, peak],
+                pricePoints: [p1, p2],
+                confirmIndex: c
+              });
+            }
+          }
+        }
+        lastPeak = peak;
+      }
+    }
+
+    // ——— Локальний мінімум (Trough) → бича ———
+    if (cur < prev && cur < next) {
+      const trough = { ...rsiData[k], index: k };
+
+      if (lastTrough && k - lastTrough.index < minPeakGap) {
+        if (cur < lastTrough.value) lastTrough = trough;
+      } else {
+        if (lastTrough && k - lastTrough.index <= maxPeakGap) {
+          const rsiDiff = cur - lastTrough.value;
+
+          if (rsiDiff >= rsiDiffMin && cur <= bullishMaxRsi) {
+            const p1 = pricePointAround(lastTrough, "bullish");
+            const p2 = pricePointAround(trough, "bullish");
+
+            // Ціна робить Lower Low, а RSI — Higher Low
+            if (p1 && p2 && p2.value < p1.value * (1 - priceDiffMinPct)) {
+              results.bullish.push({
+                type: "bullish",
+                rsiPoints: [lastTrough, trough],
+                pricePoints: [p1, p2],
+                confirmIndex: c
+              });
+            }
+          }
+        }
+        lastTrough = trough;
       }
     }
   }
@@ -139,31 +155,29 @@ function findAllRSIDivergences(
 }
 
 export function findDivergencesWithMarkers(rsiData, priceData, config = {}) {
-  // 1. Отримуємо всі дивергенції за допомогою оновленої логіки (з advanced піками)
+  // 1. Отримуємо всі дивергенції (каузальна логіка з перевіркою ціни)
   const results = findAllRSIDivergences(rsiData, priceData, config);
   
   const markers = [];
-  const uniqueDivergenceIndices = []; // Новий масив для індексів
+  const uniqueDivergenceIndices = []; // Масив {type, index}, index = СВІЧКА ПІДТВЕРДЖЕННЯ
   const processedTimes = new Set();
   const processedIndices = new Set(); // Для унікальності індексів
 
   // Допоміжна функція для обробки результатів
   const processDivs = (divArray, type) => {
     divArray.forEach(div => {
-      const rsiEndPoint = div.rsiPoints[1]; // Точка RSI, де зафіксована див.
       const priceEndPoint = div.pricePoints[1];
 
-      // Додаємо в масив унікальних індексів
-      // Використовуємо rsiEndPoint.index, який ми зберегли при пошуку піків
-      if (!processedIndices.has(rsiEndPoint.index)) {
+      // Індекс сигналу = свічка підтвердження (на ній сигнал уже відомий)
+      if (!processedIndices.has(div.confirmIndex)) {
         uniqueDivergenceIndices.push({
           type: type,
-          index: rsiEndPoint.index
+          index: div.confirmIndex
         });
-        processedIndices.add(rsiEndPoint.index);
+        processedIndices.add(div.confirmIndex);
       }
 
-      // Додаємо маркер для графіку
+      // Маркер для графіку лишається на свічці другого екстремуму ціни
       if (!processedTimes.has(priceEndPoint.time)) {
         const isBear = type === "bearish";
         markers.push({
@@ -189,212 +203,6 @@ export function findDivergencesWithMarkers(rsiData, priceData, config = {}) {
   return {
     divergences: results,        // Об'єкт з детальними точками {bearish: [], bullish: []}
     markers: markers,            // Масив для chartSeries.setMarkers()
-    uniqueDivergenceIndices: uniqueDivergenceIndices // Ваш новий масив {type, index}
+    uniqueDivergenceIndices: uniqueDivergenceIndices // Масив {type, index}, index = свічка підтвердження
   };
 }
-
-
-
-// // rsiData: [{ time, value }]
-// // priceData: [{ time, open, high, low, close, volume }]
-// export function findLastRSIDivergence(
-//   rsiData,
-//   priceData,
-//   {
-//     rsiAmplitude = 2,     // чутливість до локальних піків/впадин RSI
-//     rsiDiffMin = 2,       // мінімальна різниця між двома точками RSI
-//     priceDiffMin = 0.1     // мінімальна різниця між точками ціни (можеш поставити напр. 0.1% від ціни)
-//   } = {}
-// ) {
-//   if (
-//     !Array.isArray(rsiData) ||
-//     !Array.isArray(priceData) ||
-//     rsiData.length < 10 ||
-//     priceData.length < 10
-//   ) {
-//     return null;
-//   }
-
-//   // ----------------------------------------------------
-//   // 0️⃣ Мапа time -> свічка (щоб швидко знаходити ціну по часу RSI)
-//   // ----------------------------------------------------
-//   const priceByTime = new Map();
-//   for (const c of priceData) {
-//     priceByTime.set(c.time, c);
-//   }
-
-//   // ----------------------------------------------------
-//   // 1️⃣ Знаходимо локальні піки та впадини RSI
-//   // ----------------------------------------------------
-//   const peaks = [];
-//   const troughs = [];
-
-//   for (let i = 1; i < rsiData.length - 1; i++) {
-//     const prev = rsiData[i - 1].value;
-//     const curr = rsiData[i].value;
-//     const next = rsiData[i + 1].value;
-
-//     // Локальний максимум
-//     if (curr > prev + rsiAmplitude && curr > next + rsiAmplitude) {
-//       peaks.push(rsiData[i]);
-//     }
-//     // Локальний мінімум
-//     if (curr < prev - rsiAmplitude && curr < next - rsiAmplitude) {
-//       troughs.push(rsiData[i]);
-//     }
-//   }
-
-//   if (peaks.length < 2 && troughs.length < 2) return null;
-
-//   // Хелпер для отримання "точки ціни" по RSI-точці
-//   const getPricePoint = (rsiPoint, type) => {
-//     const candle = priceByTime.get(rsiPoint.time);
-//     if (!candle) return null;
-
-//     if (type === "bearish") {
-//       // для ведмежої дивергенції логічно брати HIGHS
-//       return {
-//         time: candle.time,
-//         value: candle.high,
-//         candle,
-//       };
-//     } else {
-//       // для бичої – LOWS
-//       return {
-//         time: candle.time,
-//         value: candle.low,
-//         candle,
-//       };
-//     }
-//   };
-
-//   // ----------------------------------------------------
-//   // 2️⃣ ВЕДМЕЖА ДИВЕРГЕНЦІЯ (Bearish)
-//   // RSI: lower high, Ціна: higher high
-//   // ----------------------------------------------------
-//   for (let i = peaks.length - 2; i >= 0; i--) {
-//     const r1 = peaks[i];
-//     const r2 = peaks[i + 1];
-//     if (r2.time <= r1.time) continue;
-
-//     // RSI робить lower high
-//     const rsiDiff = r1.value - r2.value;
-//     if (rsiDiff < rsiDiffMin) continue;
-
-//     // Дістаємо відповідні точки ціни
-//     const p1 = getPricePoint(r1, "bearish");
-//     const p2 = getPricePoint(r2, "bearish");
-//     if (!p1 || !p2) continue;
-
-//     // Ціна робить higher high
-//     const priceDiff = p2.value - p1.value;
-//     if (priceDiff < priceDiffMin) continue;
-
-//     return {
-//       type: "bearish",
-//       // для сумісності зі старим кодом
-//       points: [r1, r2],           // RSI точки
-//       rsiPoints: [r1, r2],
-//       pricePoints: [p1, p2],      // точки на графіку ціни (по high)
-//     };
-//   }
-
-//   // ----------------------------------------------------
-//   // 3️⃣ БИЧА ДИВЕРГЕНЦІЯ (Bullish)
-//   // RSI: higher low, Ціна: lower low
-//   // ----------------------------------------------------
-//   for (let i = troughs.length - 2; i >= 0; i--) {
-//     const r1 = troughs[i];
-//     const r2 = troughs[i + 1];
-//     if (r2.time <= r1.time) continue;
-
-//     // RSI робить higher low
-//     const rsiDiff = r2.value - r1.value;
-//     if (rsiDiff < rsiDiffMin) continue;
-
-//     // Дістаємо відповідні точки ціни
-//     const p1 = getPricePoint(r1, "bullish");
-//     const p2 = getPricePoint(r2, "bullish");
-//     if (!p1 || !p2) continue;
-
-//     // Ціна робить lower low
-//     const priceDiff = p1.value - p2.value;
-//     if (priceDiff < priceDiffMin) continue;
-
-//     return {
-//       type: "bullish",
-//       points: [r1, r2],           // RSI точки
-//       rsiPoints: [r1, r2],
-//       pricePoints: [p1, p2],      // точки на графіку ціни (по low)
-//     };
-//   }
-
-//   return null;
-// }
-
-
-// export function findLastRSIDivergence(rsiData, rsiAmplitude = 5, priceAmplitude = 3) {
-//   if (!Array.isArray(rsiData) || rsiData.length < 10) return null;
-
-//   // ---------------------------
-//   // 1️⃣ Знаходимо локальні піки та впадини RSI
-//   // ---------------------------
-//   const peaks = [];
-//   const troughs = [];
-
-//   for (let i = 1; i < rsiData.length - 1; i++) {
-//     const prev = rsiData[i - 1].value;
-//     const curr = rsiData[i].value;
-//     const next = rsiData[i + 1].value;
-
-//     // Локальний максимум
-//     if (curr > prev + rsiAmplitude && curr > next + rsiAmplitude) {
-//       peaks.push(rsiData[i]);
-//     }
-//     // Локальний мінімум
-//     if (curr < prev - rsiAmplitude && curr < next - rsiAmplitude) {
-//       troughs.push(rsiData[i]);
-//     }
-//   }
-
-//   if (peaks.length < 2 && troughs.length < 2) return null;
-
-//   // ---------------------------
-//   // 2️⃣ ВЕДМЕЖА ДИВЕРГЕНЦІЯ (Bearish)
-//   // RSI ↓ між двома піками
-//   // ---------------------------
-//   for (let i = peaks.length - 2; i >= 0; i--) {
-//     const p1 = peaks[i];
-//     const p2 = peaks[i + 1];
-
-//     const diff = p1.value - p2.value;
-
-//     // Якщо RSI реально впав і падіння достатньо велике
-//     if (diff >= priceAmplitude && p2.time > p1.time) {
-//       return {
-//         type: "bearish",
-//         points: [p1, p2],
-//       };
-//     }
-//   }
-
-//   // ---------------------------
-//   // 3️⃣ БИЧА ДИВЕРГЕНЦІЯ (Bullish)
-//   // RSI ↑ між двома впадинами
-//   // ---------------------------
-//   for (let i = troughs.length - 2; i >= 0; i--) {
-//     const t1 = troughs[i];
-//     const t2 = troughs[i + 1];
-
-//     const diff = t2.value - t1.value;
-
-//     if (diff >= priceAmplitude && t2.time > t1.time) {
-//       return {
-//         type: "bullish",
-//         points: [t1, t2],
-//       };
-//     }
-//   }
-
-//   return null;
-// }
