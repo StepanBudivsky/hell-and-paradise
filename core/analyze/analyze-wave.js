@@ -26,11 +26,14 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
     let markerApproachAndRebound = [];
     let markerRetest = [];
 
-    let tightness = "";
+    let tightness = 0; // ФІКС: було "" (рядок): += склеювало цифри, і if (tightness) майже завжди було істинним
 
     let previousID = "U2000";
     let currentID = "U2000";
     let scenariosID = [];
+
+    // ФЛЕТ: стан по кожній лінії (індекс = номер хвилі 1..5); сигнал пишемо лише на початку флету
+    const wasFlat = [false, false, false, false, false, false];
 
     // let currentZone = "";
     // console.log(dots[startDot].value);
@@ -47,22 +50,23 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
         // сценарії для лонг
         if (startDot === 0) {
 
-            if (wawe.wawe1Data.length && wawe.wawe1Data.length > wIndex + 1) {
+            longWave1: if (wawe.wawe1Data.length && wawe.wawe1Data.length > wIndex + 1) {
+                // ФЛЕТ тільки по минулому: останні 5 свічок, що закінчуються на i. Сигнал один раз на початку флету
                 const flatStatus = checkLineFlatRange(i, data, wawe.wawe1Data, wIndex, 5, 3);
-        
-                if (flatStatus.isFlat) {
-                    i = flatStatus.skipToIndex; // Пропускаємо 5 свічок
 
-                    if (currentID !== "L6031") {
+                if (flatStatus.isFlat) {
+                    if (!wasFlat[1]) {
                         previousID = currentID;
                         currentID = "L6031";
-                        scenariosID.push({time: data[i].time, id: "L6031"}); 
-                    }                    
+                        scenariosID.push({time: data[i].time, id: "L6031"});
+                    }
+                    wasFlat[1] = true;
 
                     markerRetest = [];
                     markerApproachAndRebound = [];
-                    continue; 
+                    break longWave1; // сценарії ЦІЄЇ лінії на флеті ігноруємо, решту хвиль перевіряємо як завжди
                 }
+                wasFlat[1] = false;
 
                 if (isBodyCrossedUp(prev, cur, next, wawe.wawe1Data[wIndex - 1].value, wawe.wawe1Data[wIndex].value, wawe.wawe1Data[wIndex + 1].value)) {
                     previousID = currentID;
@@ -82,17 +86,19 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
                     tightness = 0;
                 }
 
+                // ФІКС: ціна над лінією (відскок вгору) = "зверху з торканням" = L6021 (було L6011)
                 if (isRetestDownToUp(prev, cur, next, wawe.wawe1Data[wIndex - 1].value, wawe.wawe1Data[wIndex].value, wawe.wawe1Data[wIndex + 1].value)) {
-                    previousID = currentID;
-                    currentID = "L6011";
-                    scenariosID.push({time: data[i].time, id: "L6011"}); 
-                    markerRetest.push({ time: cur.time, position: "belowBar", color: "#17d6b6", shape: "arrowUp", text: "WR 1", size: 2});
-                }
-
-                if (isRetestUpToDown(prev, cur, next, wawe.wawe1Data[wIndex - 1].value, wawe.wawe1Data[wIndex].value, wawe.wawe1Data[wIndex + 1].value)) {
                     previousID = currentID;
                     currentID = "L6021";
                     scenariosID.push({time: data[i].time, id: "L6021"}); 
+                    markerRetest.push({ time: cur.time, position: "belowBar", color: "#17d6b6", shape: "arrowUp", text: "WR 1", size: 2});
+                }
+
+                // ФІКС: ціна під лінією (відскок вниз) = "знизу з торканням" = L6011 (було L6021)
+                if (isRetestUpToDown(prev, cur, next, wawe.wawe1Data[wIndex - 1].value, wawe.wawe1Data[wIndex].value, wawe.wawe1Data[wIndex + 1].value)) {
+                    previousID = currentID;
+                    currentID = "L6011";
+                    scenariosID.push({time: data[i].time, id: "L6011"}); 
                     markerRetest.push({ time: cur.time, position: "aboveBar", color: "#17d6b6", shape: "arrowDown", text: "WR 1", size: 2});
                 }
 
@@ -112,22 +118,23 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
                 }
             }
 
-            if (wawe.wawe2Data.length && wawe.wawe2Data.length > wIndex + 1) {
+            longWave2: if (wawe.wawe2Data.length && wawe.wawe2Data.length > wIndex + 1) {
+                // ФЛЕТ тільки по минулому: останні 5 свічок, що закінчуються на i. Сигнал один раз на початку флету
                 const flatStatus = checkLineFlatRange(i, data, wawe.wawe2Data, wIndex, 5, 3);
-        
-                if (flatStatus.isFlat) {
-                    i = flatStatus.skipToIndex; // Пропускаємо 5 свічок
 
-                    if (currentID !== "L6032") {
+                if (flatStatus.isFlat) {
+                    if (!wasFlat[2]) {
                         previousID = currentID;
                         currentID = "L6032";
                         scenariosID.push({time: data[i].time, id: "L6032"});
                     }
+                    wasFlat[2] = true;
 
                     markerRetest = [];
                     markerApproachAndRebound = [];
-                    continue; 
+                    break longWave2; // сценарії ЦІЄЇ лінії на флеті ігноруємо, решту хвиль перевіряємо як завжди
                 }
+                wasFlat[2] = false;
 
                 if (isBodyCrossedUp(prev, cur, next, wawe.wawe2Data[wIndex - 1].value, wawe.wawe2Data[wIndex].value, wawe.wawe2Data[wIndex + 1].value)) {
                     previousID = currentID;
@@ -149,15 +156,15 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
 
                 if (isRetestDownToUp(prev, cur, next, wawe.wawe2Data[wIndex - 1].value, wawe.wawe2Data[wIndex].value, wawe.wawe2Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "L6012";
-                    scenariosID.push({time: data[i].time, id: "L6012"});
+                    currentID = "L6022";
+                    scenariosID.push({time: data[i].time, id: "L6022"});
                     markerRetest.push({ time: cur.time, position: "belowBar", color: "#17d6b6", shape: "arrowUp", text: "WR 2", size: 2});
                 }
 
                 if (isRetestUpToDown(prev, cur, next, wawe.wawe2Data[wIndex - 1].value, wawe.wawe2Data[wIndex].value, wawe.wawe2Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "L6022";
-                    scenariosID.push({time: data[i].time, id: "L6022"});
+                    currentID = "L6012";
+                    scenariosID.push({time: data[i].time, id: "L6012"});
                     markerRetest.push({ time: cur.time, position: "aboveBar", color: "#17d6b6", shape: "arrowDown", text: "WR 2", size: 2});
                 }
 
@@ -177,22 +184,23 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
                 }
             }
 
-            if (wawe.wawe3Data.length && wawe.wawe3Data.length > wIndex + 1) {
+            longWave3: if (wawe.wawe3Data.length && wawe.wawe3Data.length > wIndex + 1) {
+                // ФЛЕТ тільки по минулому: останні 5 свічок, що закінчуються на i. Сигнал один раз на початку флету
                 const flatStatus = checkLineFlatRange(i, data, wawe.wawe3Data, wIndex, 5, 3);
-        
+
                 if (flatStatus.isFlat) {
-                    i = flatStatus.skipToIndex; // Пропускаємо 5 свічок
-                    
-                    if (currentID !== "L6033") {
+                    if (!wasFlat[3]) {
                         previousID = currentID;
                         currentID = "L6033";
                         scenariosID.push({time: data[i].time, id: "L6033"});
                     }
+                    wasFlat[3] = true;
 
                     markerRetest = [];
                     markerApproachAndRebound = [];
-                    continue; 
-                }                
+                    break longWave3; // сценарії ЦІЄЇ лінії на флеті ігноруємо, решту хвиль перевіряємо як завжди
+                }
+                wasFlat[3] = false;                
 
                 if (isBodyCrossedUp(prev, cur, next, wawe.wawe3Data[wIndex - 1].value, wawe.wawe3Data[wIndex].value, wawe.wawe3Data[wIndex + 1].value)) {
                     previousID = currentID;
@@ -214,15 +222,15 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
 
                 if (isRetestDownToUp(prev, cur, next, wawe.wawe3Data[wIndex - 1].value, wawe.wawe3Data[wIndex].value, wawe.wawe3Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "L6013";
-                    scenariosID.push({time: data[i].time, id: "L6013"});
+                    currentID = "L6023";
+                    scenariosID.push({time: data[i].time, id: "L6023"});
                     markerRetest.push({ time: cur.time, position: "belowBar", color: "#17d6b6", shape: "arrowUp", text: "WR 3", size: 2});
                 }
 
                 if (isRetestUpToDown(prev, cur, next, wawe.wawe3Data[wIndex - 1].value, wawe.wawe3Data[wIndex].value, wawe.wawe3Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "L6023";
-                    scenariosID.push({time: data[i].time, id: "L6023"});
+                    currentID = "L6013";
+                    scenariosID.push({time: data[i].time, id: "L6013"});
                     markerRetest.push({ time: cur.time, position: "aboveBar", color: "#17d6b6", shape: "arrowDown", text: "WR 3", size: 2});
                 }
 
@@ -242,22 +250,23 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
                 }
             }
 
-            if (wawe.wawe4Data.length && wawe.wawe4Data.length > wIndex + 1) {
+            longWave4: if (wawe.wawe4Data.length && wawe.wawe4Data.length > wIndex + 1) {
+                // ФЛЕТ тільки по минулому: останні 5 свічок, що закінчуються на i. Сигнал один раз на початку флету
                 const flatStatus = checkLineFlatRange(i, data, wawe.wawe4Data, wIndex, 5, 3);
-        
-                if (flatStatus.isFlat) {
-                    i = flatStatus.skipToIndex; // Пропускаємо 5 свічок
 
-                    if (currentID !== "L6034") {
+                if (flatStatus.isFlat) {
+                    if (!wasFlat[4]) {
                         previousID = currentID;
                         currentID = "L6034";
                         scenariosID.push({time: data[i].time, id: "L6034"});
                     }
+                    wasFlat[4] = true;
 
                     markerRetest = [];
                     markerApproachAndRebound = [];
-                    continue; 
-                }  
+                    break longWave4; // сценарії ЦІЄЇ лінії на флеті ігноруємо, решту хвиль перевіряємо як завжди
+                }
+                wasFlat[4] = false;  
 
                 if (isBodyCrossedUp(prev, cur, next, wawe.wawe4Data[wIndex - 1].value, wawe.wawe4Data[wIndex].value, wawe.wawe4Data[wIndex + 1].value)) {
                     previousID = currentID;
@@ -279,15 +288,15 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
 
                 if (isRetestDownToUp(prev, cur, next, wawe.wawe4Data[wIndex - 1].value, wawe.wawe4Data[wIndex].value, wawe.wawe4Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "L6014";
-                    scenariosID.push({time: data[i].time, id: "L6014"});
+                    currentID = "L6024";
+                    scenariosID.push({time: data[i].time, id: "L6024"});
                     markerRetest.push({ time: cur.time, position: "belowBar", color: "#17d6b6", shape: "arrowUp", text: "WR 4", size: 2});
                 }
 
                 if (isRetestUpToDown(prev, cur, next, wawe.wawe4Data[wIndex - 1].value, wawe.wawe4Data[wIndex].value, wawe.wawe4Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "L6024";
-                    scenariosID.push({time: data[i].time, id: "L6024"});
+                    currentID = "L6014";
+                    scenariosID.push({time: data[i].time, id: "L6014"});
                     markerRetest.push({ time: cur.time, position: "aboveBar", color: "#17d6b6", shape: "arrowDown", text: "WR 4", size: 2});
                 }
 
@@ -307,22 +316,23 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
                 }
             }
 
-            if (wawe.wawe5Data.length && wawe.wawe5Data.length > wIndex + 1) {
+            longWave5: if (wawe.wawe5Data.length && wawe.wawe5Data.length > wIndex + 1) {
+                // ФЛЕТ тільки по минулому: останні 5 свічок, що закінчуються на i. Сигнал один раз на початку флету
                 const flatStatus = checkLineFlatRange(i, data, wawe.wawe5Data, wIndex, 5, 3);
-        
-                if (flatStatus.isFlat) {
-                    i = flatStatus.skipToIndex; // Пропускаємо 5 свічок
 
-                    if (currentID !== "L6035") {
+                if (flatStatus.isFlat) {
+                    if (!wasFlat[5]) {
                         previousID = currentID;
                         currentID = "L6035";
                         scenariosID.push({time: data[i].time, id: "L6035"});
                     }
+                    wasFlat[5] = true;
 
                     markerRetest = [];
                     markerApproachAndRebound = [];
-                    continue; 
-                }  
+                    break longWave5; // сценарії ЦІЄЇ лінії на флеті ігноруємо, решту хвиль перевіряємо як завжди
+                }
+                wasFlat[5] = false;  
 
                 if (isBodyCrossedUp(prev, cur, next, wawe.wawe5Data[wIndex - 1].value, wawe.wawe5Data[wIndex].value, wawe.wawe5Data[wIndex + 1].value)) {
                     previousID = currentID;
@@ -344,15 +354,15 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
 
                 if (isRetestDownToUp(prev, cur, next, wawe.wawe5Data[wIndex - 1].value, wawe.wawe5Data[wIndex].value, wawe.wawe5Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "L6015";
-                    scenariosID.push({time: data[i].time, id: "L6015"});
+                    currentID = "L6025";
+                    scenariosID.push({time: data[i].time, id: "L6025"});
                     markerRetest.push({ time: cur.time, position: "belowBar", color: "#17d6b6", shape: "arrowUp", text: "WR 5", size: 2});
                 }
 
                 if (isRetestUpToDown(prev, cur, next, wawe.wawe5Data[wIndex - 1].value, wawe.wawe5Data[wIndex].value, wawe.wawe5Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "L6025";
-                    scenariosID.push({time: data[i].time, id: "L6025"});
+                    currentID = "L6015";
+                    scenariosID.push({time: data[i].time, id: "L6015"});
                     markerRetest.push({ time: cur.time, position: "aboveBar", color: "#17d6b6", shape: "arrowDown", text: "WR 5", size: 2});
                 }
 
@@ -375,22 +385,23 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
         // сценарії для шорт
         if (startDot === 1) {
 
-            if (wawe.wawe1Data.length && wawe.wawe1Data.length > wIndex + 1) {
+            shortWave1: if (wawe.wawe1Data.length && wawe.wawe1Data.length > wIndex + 1) {
+                // ФЛЕТ тільки по минулому: останні 5 свічок, що закінчуються на i. Сигнал один раз на початку флету
                 const flatStatus = checkLineFlatRange(i, data, wawe.wawe1Data, wIndex, 5, 3);
-        
-                if (flatStatus.isFlat) {
-                    i = flatStatus.skipToIndex; // Пропускаємо 5 свічок
 
-                    if (currentID !== "S6031") {
+                if (flatStatus.isFlat) {
+                    if (!wasFlat[1]) {
                         previousID = currentID;
                         currentID = "S6031";
                         scenariosID.push({time: data[i].time, id: "S6031"});
                     }
+                    wasFlat[1] = true;
 
                     markerRetest = [];
                     markerApproachAndRebound = [];
-                    continue; 
+                    break shortWave1; // сценарії ЦІЄЇ лінії на флеті ігноруємо, решту хвиль перевіряємо як завжди
                 }
+                wasFlat[1] = false;
 
                 if (isBodyCrossedUp(prev, cur, next, wawe.wawe1Data[wIndex - 1].value, wawe.wawe1Data[wIndex].value, wawe.wawe1Data[wIndex + 1].value)) {
                     previousID = currentID;
@@ -410,17 +421,19 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
                     tightness = 0;
                 }
 
+                // ФІКС: ціна над лінією (відскок вгору) = "зверху з торканням" = S6015 (було S6021)
                 if (isRetestDownToUp(prev, cur, next, wawe.wawe1Data[wIndex - 1].value, wawe.wawe1Data[wIndex].value, wawe.wawe1Data[wIndex + 1].value)) {
-                    previousID = currentID;
-                    currentID = "S6021";
-                    scenariosID.push({time: data[i].time, id: "S6021"});
-                    markerRetest.push({ time: cur.time, position: "belowBar", color: "#17d6b6", shape: "arrowUp", text: "WR 1", size: 2});
-                }
-
-                if (isRetestUpToDown(prev, cur, next, wawe.wawe1Data[wIndex - 1].value, wawe.wawe1Data[wIndex].value, wawe.wawe1Data[wIndex + 1].value)) {
                     previousID = currentID;
                     currentID = "S6015";
                     scenariosID.push({time: data[i].time, id: "S6015"});
+                    markerRetest.push({ time: cur.time, position: "belowBar", color: "#17d6b6", shape: "arrowUp", text: "WR 1", size: 2});
+                }
+
+                // ФІКС: ціна під лінією (відскок вниз) = "знизу з торканням" = S6021 (було S6015)
+                if (isRetestUpToDown(prev, cur, next, wawe.wawe1Data[wIndex - 1].value, wawe.wawe1Data[wIndex].value, wawe.wawe1Data[wIndex + 1].value)) {
+                    previousID = currentID;
+                    currentID = "S6021";
+                    scenariosID.push({time: data[i].time, id: "S6021"});
                     markerRetest.push({ time: cur.time, position: "aboveBar", color: "#17d6b6", shape: "arrowDown", text: "WR 1", size: 2});
                 }
 
@@ -440,22 +453,23 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
                 }
             }
 
-            if (wawe.wawe2Data.length && wawe.wawe2Data.length > wIndex + 1) {
+            shortWave2: if (wawe.wawe2Data.length && wawe.wawe2Data.length > wIndex + 1) {
+                // ФЛЕТ тільки по минулому: останні 5 свічок, що закінчуються на i. Сигнал один раз на початку флету
                 const flatStatus = checkLineFlatRange(i, data, wawe.wawe2Data, wIndex, 5, 3);
-        
-                if (flatStatus.isFlat) {
-                    i = flatStatus.skipToIndex; // Пропускаємо 5 свічок
 
-                    if (currentID !== "S6032") {
+                if (flatStatus.isFlat) {
+                    if (!wasFlat[2]) {
                         previousID = currentID;
                         currentID = "S6032";
                         scenariosID.push({time: data[i].time, id: "S6032"});
                     }
+                    wasFlat[2] = true;
 
                     markerRetest = [];
                     markerApproachAndRebound = [];
-                    continue; 
+                    break shortWave2; // сценарії ЦІЄЇ лінії на флеті ігноруємо, решту хвиль перевіряємо як завжди
                 }
+                wasFlat[2] = false;
 
                 if (isBodyCrossedUp(prev, cur, next, wawe.wawe2Data[wIndex - 1].value, wawe.wawe2Data[wIndex].value, wawe.wawe2Data[wIndex + 1].value)) {
                     previousID = currentID;
@@ -477,15 +491,15 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
 
                 if (isRetestDownToUp(prev, cur, next, wawe.wawe2Data[wIndex - 1].value, wawe.wawe2Data[wIndex].value, wawe.wawe2Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "S6022";
-                    scenariosID.push({time: data[i].time, id: "S6022"});
+                    currentID = "S6014";
+                    scenariosID.push({time: data[i].time, id: "S6014"});
                     markerRetest.push({ time: cur.time, position: "belowBar", color: "#17d6b6", shape: "arrowUp", text: "WR 2", size: 2});
                 }
 
                 if (isRetestUpToDown(prev, cur, next, wawe.wawe2Data[wIndex - 1].value, wawe.wawe2Data[wIndex].value, wawe.wawe2Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "S6014";
-                    scenariosID.push({time: data[i].time, id: "S6014"});
+                    currentID = "S6022";
+                    scenariosID.push({time: data[i].time, id: "S6022"});
                     markerRetest.push({ time: cur.time, position: "aboveBar", color: "#17d6b6", shape: "arrowDown", text: "WR 2", size: 2});
                 }
 
@@ -505,22 +519,23 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
                 }
             }
 
-            if (wawe.wawe3Data.length && wawe.wawe3Data.length > wIndex + 1) {
+            shortWave3: if (wawe.wawe3Data.length && wawe.wawe3Data.length > wIndex + 1) {
+                // ФЛЕТ тільки по минулому: останні 5 свічок, що закінчуються на i. Сигнал один раз на початку флету
                 const flatStatus = checkLineFlatRange(i, data, wawe.wawe3Data, wIndex, 5, 3);
-        
-                if (flatStatus.isFlat) {
-                    i = flatStatus.skipToIndex; // Пропускаємо 5 свічок
 
-                    if (currentID !== "S6033") {
+                if (flatStatus.isFlat) {
+                    if (!wasFlat[3]) {
                         previousID = currentID;
                         currentID = "S6033";
                         scenariosID.push({time: data[i].time, id: "S6033"});
                     }
+                    wasFlat[3] = true;
 
                     markerRetest = [];
                     markerApproachAndRebound = [];
-                    continue; 
-                }                
+                    break shortWave3; // сценарії ЦІЄЇ лінії на флеті ігноруємо, решту хвиль перевіряємо як завжди
+                }
+                wasFlat[3] = false;                
 
                 if (isBodyCrossedUp(prev, cur, next, wawe.wawe3Data[wIndex - 1].value, wawe.wawe3Data[wIndex].value, wawe.wawe3Data[wIndex + 1].value)) {
                     previousID = currentID;
@@ -542,15 +557,15 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
 
                 if (isRetestDownToUp(prev, cur, next, wawe.wawe3Data[wIndex - 1].value, wawe.wawe3Data[wIndex].value, wawe.wawe3Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "S6023";
-                    scenariosID.push({time: data[i].time, id: "S6023"});
+                    currentID = "S6013";
+                    scenariosID.push({time: data[i].time, id: "S6013"});
                     markerRetest.push({ time: cur.time, position: "belowBar", color: "#17d6b6", shape: "arrowUp", text: "WR 3", size: 2});
                 }
 
                 if (isRetestUpToDown(prev, cur, next, wawe.wawe3Data[wIndex - 1].value, wawe.wawe3Data[wIndex].value, wawe.wawe3Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "S6013";
-                    scenariosID.push({time: data[i].time, id: "S6013"});
+                    currentID = "S6023";
+                    scenariosID.push({time: data[i].time, id: "S6023"});
                     markerRetest.push({ time: cur.time, position: "aboveBar", color: "#17d6b6", shape: "arrowDown", text: "WR 3", size: 2});
                 }
 
@@ -570,22 +585,23 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
                 }
             }
 
-            if (wawe.wawe4Data.length && wawe.wawe4Data.length > wIndex + 1) {
+            shortWave4: if (wawe.wawe4Data.length && wawe.wawe4Data.length > wIndex + 1) {
+                // ФЛЕТ тільки по минулому: останні 5 свічок, що закінчуються на i. Сигнал один раз на початку флету
                 const flatStatus = checkLineFlatRange(i, data, wawe.wawe4Data, wIndex, 5, 3);
-        
-                if (flatStatus.isFlat) {
-                    i = flatStatus.skipToIndex; // Пропускаємо 5 свічок
 
-                    if (currentID !== "S6034") {
+                if (flatStatus.isFlat) {
+                    if (!wasFlat[4]) {
                         previousID = currentID;
                         currentID = "S6034";
                         scenariosID.push({time: data[i].time, id: "S6034"});
                     }
+                    wasFlat[4] = true;
 
                     markerRetest = [];
                     markerApproachAndRebound = [];
-                    continue; 
-                }  
+                    break shortWave4; // сценарії ЦІЄЇ лінії на флеті ігноруємо, решту хвиль перевіряємо як завжди
+                }
+                wasFlat[4] = false;  
 
                 if (isBodyCrossedUp(prev, cur, next, wawe.wawe4Data[wIndex - 1].value, wawe.wawe4Data[wIndex].value, wawe.wawe4Data[wIndex + 1].value)) {
                     previousID = currentID;
@@ -607,15 +623,15 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
 
                 if (isRetestDownToUp(prev, cur, next, wawe.wawe4Data[wIndex - 1].value, wawe.wawe4Data[wIndex].value, wawe.wawe4Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "S6024";
-                    scenariosID.push({time: data[i].time, id: "S6024"});
+                    currentID = "S6012";
+                    scenariosID.push({time: data[i].time, id: "S6012"});
                     markerRetest.push({ time: cur.time, position: "belowBar", color: "#17d6b6", shape: "arrowUp", text: "WR 4", size: 2});
                 }
 
                 if (isRetestUpToDown(prev, cur, next, wawe.wawe4Data[wIndex - 1].value, wawe.wawe4Data[wIndex].value, wawe.wawe4Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "S6012";
-                    scenariosID.push({time: data[i].time, id: "S6012"});
+                    currentID = "S6024";
+                    scenariosID.push({time: data[i].time, id: "S6024"});
                     markerRetest.push({ time: cur.time, position: "aboveBar", color: "#17d6b6", shape: "arrowDown", text: "WR 4", size: 2});
                 }
 
@@ -635,22 +651,23 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
                 }
             }
 
-            if (wawe.wawe5Data.length && wawe.wawe5Data.length > wIndex + 1) {
+            shortWave5: if (wawe.wawe5Data.length && wawe.wawe5Data.length > wIndex + 1) {
+                // ФЛЕТ тільки по минулому: останні 5 свічок, що закінчуються на i. Сигнал один раз на початку флету
                 const flatStatus = checkLineFlatRange(i, data, wawe.wawe5Data, wIndex, 5, 3);
-        
-                if (flatStatus.isFlat) {
-                    i = flatStatus.skipToIndex; // Пропускаємо 5 свічок
 
-                    if (currentID !== "S6035") {
+                if (flatStatus.isFlat) {
+                    if (!wasFlat[5]) {
                         previousID = currentID;
                         currentID = "S6035";
                         scenariosID.push({time: data[i].time, id: "S6035"});
                     }
+                    wasFlat[5] = true;
 
                     markerRetest = [];
                     markerApproachAndRebound = [];
-                    continue; 
-                }  
+                    break shortWave5; // сценарії ЦІЄЇ лінії на флеті ігноруємо, решту хвиль перевіряємо як завжди
+                }
+                wasFlat[5] = false;  
 
                 if (isBodyCrossedUp(prev, cur, next, wawe.wawe5Data[wIndex - 1].value, wawe.wawe5Data[wIndex].value, wawe.wawe5Data[wIndex + 1].value)) {
                     previousID = currentID;
@@ -672,15 +689,15 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
 
                 if (isRetestDownToUp(prev, cur, next, wawe.wawe5Data[wIndex - 1].value, wawe.wawe5Data[wIndex].value, wawe.wawe5Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "S6025";
-                    scenariosID.push({time: data[i].time, id: "S6025"});
+                    currentID = "S6011";
+                    scenariosID.push({time: data[i].time, id: "S6011"});
                     markerRetest.push({ time: cur.time, position: "belowBar", color: "#17d6b6", shape: "arrowUp", text: "WR 5", size: 2});
                 }
 
                 if (isRetestUpToDown(prev, cur, next, wawe.wawe5Data[wIndex - 1].value, wawe.wawe5Data[wIndex].value, wawe.wawe5Data[wIndex + 1].value)) {
                     previousID = currentID;
-                    currentID = "S6011";
-                    scenariosID.push({time: data[i].time, id: "S6011"});
+                    currentID = "S6025";
+                    scenariosID.push({time: data[i].time, id: "S6025"});
                     markerRetest.push({ time: cur.time, position: "aboveBar", color: "#17d6b6", shape: "arrowDown", text: "WR 5", size: 2});
                 }
 
@@ -720,7 +737,7 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
     analyzeData.additional.waweZone.currentID = currentZone.id;
     analyzeData.additional.waweZone.valueX = currentZone.percent;
 
-    analyzeData.additional.waweZone.valueX = tightness;
+    analyzeData.additional.waweTightness.valueX = tightness; // ФІКС: було waweZone.valueX, що затирало percent зони
 
     analyzeData.additional.waweCountInCandle.valueX = waveSearch.count > 1 ? waveSearch.count : "";
 
@@ -742,13 +759,25 @@ export function analyzeWaves(analyzeData, data, startDot, wawe, dots, zigzag) {
         }
     } 
 
-    if (currentZone.zone !== "Нище W1" && currentZone.zone !== "Вище W1") { 
-        if (data[zigzag.points[zigzag.points.length - 2]].high === zigzag.line[zigzag.line.length - 2].value) {
-            analyzeData.additional.waweZigzag.currentID = "B4017";
-            analyzeData.additional.waweZigzag.valueX = data.length - 1 - zigzag.points[zigzag.points.length - 2];
-        } else {
-            analyzeData.additional.waweZigzag.currentID = "B4018";
-            analyzeData.additional.waweZigzag.valueX = data.length - 1 - zigzag.points[zigzag.points.length - 2];
+    // ЗИГЗАГ: лише коли ціна ВСЕРЕДИНІ каналу хвиль (зона «Між W.. і W..»).
+    // ФІКС: було порівняння з "Нище W1" / "Вище W1", яких функція не повертає (вона дає «Нижче W{n}» / «Вище W{n}»),
+    // тому фільтр не працював. Тепер поза каналом (вище/нижче всіх хвиль) і без даних блок зигзага не рахується.
+    const zzPoints = zigzag && zigzag.points;
+    const zzLine = zigzag && zigzag.line;
+
+    if (currentZone.zone.startsWith("Між") && zzPoints && zzLine && zzPoints.length >= 2 && zzLine.length >= 2) {
+        const zzIndex = zzPoints[zzPoints.length - 2];   // передостання точка зигзага (остання — ще формується)
+        const zzCandle = data[zzIndex];
+        const zzValue = zzLine[zzLine.length - 2];
+
+        if (zzCandle && zzValue) {
+            if (zzCandle.high === zzValue.value) {
+                analyzeData.additional.waweZigzag.currentID = "B4017";
+                analyzeData.additional.waweZigzag.valueX = data.length - 1 - zzIndex;
+            } else {
+                analyzeData.additional.waweZigzag.currentID = "B4018";
+                analyzeData.additional.waweZigzag.valueX = data.length - 1 - zzIndex;
+            }
         }
     }
 
@@ -788,15 +817,18 @@ function getClosestWave(cur, wawe, wIndex) {
     return closestWaveNum ? closestWaveNum : null;
 }
 
-const checkLineFlatRange = (startIndex, dataKlines, lineData, startLine, range = 5, threshold = 3) => {
+// ФЛЕТ: range останніх свічок, що ЗАКІНЧУЮТЬСЯ на endIndex (endIndex-range+1 ... endIndex). Тільки минуле.
+// endLine — індекс лінії для свічки endIndex (wIndex). Неповне вікно (початок даних/лінії) флетом не вважаємо.
+const checkLineFlatRange = (endIndex, dataKlines, lineData, endLine, range = 5, threshold = 3) => {
     let touches = 0;
 
     for (let k = 0; k < range; k++) {
-        const checkIdx = startIndex + k;       // Індекс свічки
-        const lineIdx = startLine + k;        // Індекс лінії (відносно її старту)
+        const checkIdx = endIndex - k;       // Індекс свічки
+        const lineIdx = endLine - k;         // Індекс лінії (відносно її старту)
 
-        // Перевірка на вихід за межі масивів
-        if (checkIdx >= dataKlines.length || !lineData[lineIdx]) break;
+        if (checkIdx < 0 || lineIdx < 0 || !dataKlines[checkIdx] || !lineData[lineIdx]) {
+            return { isFlat: false };
+        }
 
         const candle = dataKlines[checkIdx];
         const lineValue = lineData[lineIdx].value;
@@ -809,16 +841,7 @@ const checkLineFlatRange = (startIndex, dataKlines, lineData, startLine, range =
         }
     }
 
-    // Якщо кількість торкань досягла або перевищила поріг
-    if (touches >= threshold) {
-        return {
-            isFlat: true,
-            skipToIndex: startIndex + (range - 1), // Пропонуємо пропустити перевірений діапазон
-            touches: touches
-        };
-    }
-
-    return { isFlat: false };
+    return { isFlat: touches >= threshold, touches: touches };
 };
 
 function checkIsBetweenWaves(cur, wawe, wIndex, strict = false) {
@@ -974,89 +997,6 @@ function getPriceZoneWithPercent(cur, wawe, wIndex, regim = 'Long') {
     return { id: null, zone: "Unknown", text: "Unknown", percent: 0, mLong: 1.0, mShort: 1.0 };
 }
 
-// function getPriceZoneWithPercent(cur, wawe, wIndex, mode = 'up') {
-//     const candleCenter = (cur.high + cur.low) / 2;
-
-//     // Збираємо активні хвилі
-//     const levels = [];
-//     if (wawe.wawe1Data[wIndex]) levels.push({ num: 1, val: wawe.wawe1Data[wIndex].value });
-//     if (wawe.wawe2Data[wIndex]) levels.push({ num: 2, val: wawe.wawe2Data[wIndex].value });
-//     if (wawe.wawe3Data[wIndex]) levels.push({ num: 3, val: wawe.wawe3Data[wIndex].value });
-//     if (wawe.wawe4Data[wIndex]) levels.push({ num: 4, val: wawe.wawe4Data[wIndex].value });
-//     if (wawe.wawe5Data[wIndex]) levels.push({ num: 5, val: wawe.wawe5Data[wIndex].value });
-
-//     if (levels.length === 0) return { zone: "No Data", percent: 0, mLong: 1.0, mShort: 1.0 };
-
-//     // Сортуємо: верхні рівні на початку (вища ціна)
-//     levels.sort((a, b) => b.val - a.val);
-
-//     // Множники за замовчуванням
-//     let mLong = 1.0;
-//     let mShort = 1.0;
-
-//     // 1. Ціна вище всіх хвиль (Блочок №44)
-//     if (candleCenter > levels[0].val) {
-//         return { 
-//             zone: `Вище W${levels[0].num}`, 
-//             percent: 100,
-//             mLong: 0.5, // №44 
-//             mShort: 1.5 // №44 
-//         };
-//     }
-
-//     // 2. Ціна нижче всіх хвиль (Блочок №45)
-//     if (candleCenter < levels[levels.length - 1].val) {
-//         return { 
-//             zone: `Нижче W${levels[levels.length - 1].num}`, 
-//             percent: 0,
-//             mLong: 1.5, // №45 
-//             mShort: 0.5 // №45 
-//         };
-//     }
-
-//     // 3. Ціна всередині каналу між хвилями (Блочки №40-43)
-//     for (let j = 0; j < levels.length - 1; j++) {
-//         const upper = levels[j];
-//         const lower = levels[j + 1];
-
-//         if (candleCenter <= upper.val && candleCenter >= lower.val) {
-//             const range = upper.val - lower.val;
-//             const position = candleCenter - lower.val;
-//             let percent = range !== 0 ? (position / range) * 100 : 50;
-
-//             // Визначаємо пару хвиль для множників (наприклад, 1 і 2, або 2 і 3)
-//             const wPair = [upper.num, lower.num].sort(); 
-//             const pairKey = `${wPair[0]}-${wPair[1]}`;
-
-//             switch (pairKey) {
-//                 case '1-2': // Блочок №40 
-//                     mLong = 1.1; mShort = 0.9;
-//                     break;
-//                 case '2-3': // Блочок №41 
-//                     mLong = 1.2; mShort = 0.8;
-//                     break;
-//                 case '3-4': // Блочок №42 
-//                     mLong = 1.3; mShort = 0.7;
-//                     break;
-//                 case '4-5': // Блочок №43 
-//                     mLong = 1.2; mShort = 0.8;
-//                     break;
-//             }
-
-//             return {
-//                 zone: `Між W${lower.num} і W${upper.num}`,
-//                 percent: Math.round(percent),
-//                 upperWave: upper.num,
-//                 lowerWave: lower.num,
-//                 mLong: mLong,
-//                 mShort: mShort
-//             };
-//         }
-//     }
-
-//     return { zone: "Unknown", percent: 0, mLong: 1.0, mShort: 1.0 };
-// }
-
 function countWavesInCandle(cur, wawe, wIndex) {
     const candleHigh = cur.high;
     const candleLow = cur.low;
@@ -1154,51 +1094,3 @@ function checkCurrentWaveTouch(data, wawe, startDotIndex, regim) {
 
     return null; // Торкання не виявлено
 }
-
-// function checkCurrentWaveTouch(data, wawe, startDotIndex, regim) {
-//     const lastCur = data[data.length - 1];
-//     const lastPrev = data[data.length - 2];
-    
-//     // Розраховуємо індекси хвиль для поточної та попередньої свічки
-//     const curWIndex = (data.length - 1) - startDotIndex + 1;
-//     const prevWIndex = (data.length - 2) - startDotIndex + 1;
-
-//     // Перелік хвиль для перевірки
-//     const waveKeys = [
-//         { id: 1, data: wawe.wawe1Data, name: "W1" },
-//         { id: 2, data: wawe.wawe2Data, name: "W2" },
-//         { id: 3, data: wawe.wawe3Data, name: "W3" },
-//         { id: 4, data: wawe.wawe4Data, name: "W4" },
-//         { id: 5, data: wawe.wawe5Data, name: "W5" }
-//     ];
-
-//     for (const w of waveKeys) {
-//         // 1. Перевірка чи хвиля існує і чи є дані для обох індексів
-//         if (w.data && w.data.length > curWIndex && w.data[curWIndex] && w.data[prevWIndex]) {
-            
-//             const curWaveVal = w.data[curWIndex].value;
-//             const prevWaveVal = w.data[prevWIndex].value;
-
-//             // 2. Перевірка чи попередня свічка була СТРОГО поза лінією
-//             const prevWasStrictlyAbove = lastPrev.low > prevWaveVal;
-//             const prevWasStrictlyBelow = lastPrev.high < prevWaveVal;
-
-//             // 3. Перевірка чи поточна свічка торкається лінії зараз
-//             const isTouchingNow = lastCur.low <= curWaveVal && lastCur.high >= curWaveVal;
-
-//             if (isTouchingNow && (prevWasStrictlyAbove || prevWasStrictlyBelow)) {
-//                 return {
-//                     name: w.name,
-//                     side: prevWasStrictlyAbove ? "top" : "bottom",
-//                     text: prevWasStrictlyAbove 
-//                         ? `Торкання ${w.name} зверху` 
-//                         : `Торкання ${w.name} знизу`,
-//                     multiplierLong: prevWasStrictlyAbove ? 1.3 : 0.7,
-//                     multiplierShort: prevWasStrictlyAbove ? 0.7 : 1.3,
-//                 };
-//             }
-//         }
-//     }
-
-//     return null; // Торкання не виявлено
-// }
