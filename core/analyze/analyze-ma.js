@@ -521,33 +521,65 @@ export function analyzeMA(analyzeData, dataMA10, dataMA30, dataBucketMA10, dataB
     return [...markerAllInOnePoint, ...markerRetestMA10, ...markerRetestMA30, ...markerApproachAndReboundMA10, ...markerApproachAndReboundMA30];
 }
 
-// Пробій тіла знизу вгору з підтвердженням висхідного тренду
-export const isBodyCrossedUp = (prev, cur, next, mPrev, mCurr, mNext) => {
-    if (!next || !mNext) return false;
+// ═════════════ ПРОБІЙ ТІЛА: варіанти для A/B тесту ═════════════
+// Режим перемикається в ОДНОМУ місці: setBodyCrossMode("legacy" | "close" | "cross" | "strict").
+// Усі модулі, що імпортують isBodyCrossedUp / isBodyCrossedDown, підхоплюють його автоматично.
+//
+//   legacy — як було: лінія в тілі свічки + ріст лоу/хаїв (тренд)
+//   close  — legacy + свічка ЗАКРИЛАСЬ за лінією (напрям визначається закриттям)
+//   cross  — close + попередня свічка закрилась по ІНШИЙ бік лінії (справжній перетин, а не "вже була тут")
+//   strict — cross + наступна свічка теж закрилась за лінією (пробій утримався)
+//
+// Кожен наступний режим — підмножина попереднього: відсікає сигнали, нічого не додає.
+// Час сигналу не змінюється: усі варіанти підтверджуються свічкою next (вхід +1 свічка).
+// mPrev / mCurr / mNext — значення лінії на prev / cur / next
+// (для горизонтальних рівнів у функцію передають те саме значення тричі).
+const BODY_CROSS_MODES = ["legacy", "close", "cross", "strict"];
+let bodyCrossMode = "legacy";
 
-    const bodyMin = Math.min(cur.open, cur.close);
-    const bodyMax = Math.max(cur.open, cur.close);
-
-    return (
-        mCurr >= bodyMin && mCurr <= bodyMax && 
-        // 2. Умова послідовного зростання (Трендова фільтрація)
-        (cur.low > prev.low && next.low > cur.low || cur.high > prev.high && next.high > cur.high)
-    );
+export const setBodyCrossMode = (mode) => {
+    if (!BODY_CROSS_MODES.includes(mode)) throw new Error(`Невідомий режим пробою тіла: ${mode}`);
+    bodyCrossMode = mode;
 };
+export const getBodyCrossMode = () => bodyCrossMode;
 
-//Пробій тіла зверху вниз з підтвердженням низхідного тренду
-export const isBodyCrossedDown = (prev, cur, next, mPrev, mCurr, mNext) => {
-    if (!next || !mNext) return false;
+const bodyContains = (cur, m) => m >= Math.min(cur.open, cur.close) && m <= Math.max(cur.open, cur.close);
+// Трендова фільтрація: ростуть лоу АБО хаї (вгору) / падають лоу АБО хаї (вниз) — як у старій версії
+const trendUp = (prev, cur, next) => (cur.low > prev.low && next.low > cur.low) || (cur.high > prev.high && next.high > cur.high);
+const trendDown = (prev, cur, next) => (cur.low < prev.low && next.low < cur.low) || (cur.high < prev.high && next.high < cur.high);
 
-    const bodyMin = Math.min(cur.open, cur.close);
-    const bodyMax = Math.max(cur.open, cur.close);
-
-    return (
-        mCurr >= bodyMin && mCurr <= bodyMax && 
-        // 2. Умова послідовного падіння (Трендова фільтрація)
-        (cur.low < prev.low && next.low < cur.low || cur.high < prev.high && next.high < cur.high)
-    );
+// ── Варіанти: пробій тіла ЗНИЗУ ВГОРУ ──
+export const isBodyCrossedUpLegacy = (prev, cur, next, mPrev, mCurr, mNext) => {
+    if (!prev || !next || !mNext) return false;   // (!prev додано, щоб не падати на початку даних)
+    return bodyContains(cur, mCurr) && trendUp(prev, cur, next);
 };
+export const isBodyCrossedUpClose = (prev, cur, next, mPrev, mCurr, mNext) =>
+    isBodyCrossedUpLegacy(prev, cur, next, mPrev, mCurr, mNext) && cur.close > mCurr;
+export const isBodyCrossedUpCross = (prev, cur, next, mPrev, mCurr, mNext) =>
+    isBodyCrossedUpClose(prev, cur, next, mPrev, mCurr, mNext) && mPrev != null && prev.close < mPrev;
+export const isBodyCrossedUpStrict = (prev, cur, next, mPrev, mCurr, mNext) =>
+    isBodyCrossedUpCross(prev, cur, next, mPrev, mCurr, mNext) && next.close > mNext;
+
+// ── Варіанти: пробій тіла ЗВЕРХУ ВНИЗ ──
+export const isBodyCrossedDownLegacy = (prev, cur, next, mPrev, mCurr, mNext) => {
+    if (!prev || !next || !mNext) return false;
+    return bodyContains(cur, mCurr) && trendDown(prev, cur, next);
+};
+export const isBodyCrossedDownClose = (prev, cur, next, mPrev, mCurr, mNext) =>
+    isBodyCrossedDownLegacy(prev, cur, next, mPrev, mCurr, mNext) && cur.close < mCurr;
+export const isBodyCrossedDownCross = (prev, cur, next, mPrev, mCurr, mNext) =>
+    isBodyCrossedDownClose(prev, cur, next, mPrev, mCurr, mNext) && mPrev != null && prev.close > mPrev;
+export const isBodyCrossedDownStrict = (prev, cur, next, mPrev, mCurr, mNext) =>
+    isBodyCrossedDownCross(prev, cur, next, mPrev, mCurr, mNext) && next.close < mNext;
+
+const BODY_CROSS_UP = { legacy: isBodyCrossedUpLegacy, close: isBodyCrossedUpClose, cross: isBodyCrossedUpCross, strict: isBodyCrossedUpStrict };
+const BODY_CROSS_DOWN = { legacy: isBodyCrossedDownLegacy, close: isBodyCrossedDownClose, cross: isBodyCrossedDownCross, strict: isBodyCrossedDownStrict };
+
+// Ці дві функції імпортують усі модулі: вони викликають варіант за поточним режимом
+export const isBodyCrossedUp = (prev, cur, next, mPrev, mCurr, mNext) =>
+    BODY_CROSS_UP[bodyCrossMode](prev, cur, next, mPrev, mCurr, mNext);
+export const isBodyCrossedDown = (prev, cur, next, mPrev, mCurr, mNext) =>
+    BODY_CROSS_DOWN[bodyCrossMode](prev, cur, next, mPrev, mCurr, mNext);
 
 /**
  * Рітест підтримки (Відскок вгору)
