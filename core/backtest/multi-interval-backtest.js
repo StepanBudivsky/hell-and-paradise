@@ -1,11 +1,11 @@
 // Покласти поруч із файлом, де лежить setChartInterval (тоді відносні шляхи нижче збігаються з вашими)
 // і ОБОВ'ЯЗКОВО підключити десь при старті, наприклад у main.js:
 //   import "./multi-interval-backtest.js";
-import { getChartSettings } from "./core/pipeline/chart-get-settings.js";
-import { chartProcessor } from "./core/pipeline/chart-processor.js";
-import { analyzeDataByInterval } from "./settingsData/program-analyze-data.js";
-import { currentInterval, klines, klinesData, mode, setKlines } from "./chart-data.js";
-import { createScenariosMarker } from "./ui/panels/global-analytics-panel/create-scenarios-marker.js";
+import { getChartSettings } from "../pipeline/chart-get-settings.js";
+import { chartProcessor } from "../pipeline/chart-processor.js";
+import { analyzeDataByInterval } from "../../settingsData/program-analyze-data.js";
+import { currentInterval, klines, klinesData, mode, setKlines } from "../../chart-data.js";
+import { createScenariosMarker } from "../../ui/panels/global-analytics-panel/create-scenarios-marker.js";
 import {
   backtestMarkers,
   backtestMarkersHoldBars,
@@ -13,7 +13,7 @@ import {
   getConfigFromUI,
   getRandomOptionsFromUI,
   renderResultsToUI,
-} from "./core/backtest/backtest-markers.js";
+} from "./backtest-markers.js";
 
 const MULTI_INTERVALS = ['1m', '5m', '15m', '30m', '1h'];
 
