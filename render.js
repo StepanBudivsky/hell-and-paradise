@@ -64,122 +64,152 @@ export function createHorizontalLine (timeDot, valuaDot, lenLine) {
     return lineNew;
 }
   
-function renderLinesGroup (dataGraph, lineSetting, lineData, linesGroup, isActive, scale) {
+const WAVE_COUNT = 5;
 
-    if (lineSetting.wawe1Settings.wawe1Visibility) {
-        lineData.wawes.wawe1Data = createWawe(dataGraph, lineSetting.dots[lineSetting.startDot].value, lineSetting.dots[2].value, lineSetting.wawe1Settings.wawe1Length, lineSetting.startDot, scale);
-        linesGroup.wawe1.setData(lineData.wawes.wawe1Data);
-    } else {
-        lineData.wawes.wawe1Data = [];
-        linesGroup.wawe1.setData([]);
-    }
-    
-    if (lineSetting.wawe2Settings.wawe2Visibility) {
-        lineData.wawes.wawe2Data = createWawe(dataGraph, lineSetting.dots[lineSetting.startDot].value, lineSetting.dots[3].value, lineSetting.wawe2Settings.wawe2Length, lineSetting.startDot, scale);
-        linesGroup.wawe2.setData(lineData.wawes.wawe2Data);
-    } else {
-        lineData.wawes.wawe2Data = [];
-        linesGroup.wawe2.setData([]);
-    }
+function renderWaves(dataGraph, setting, lineData, linesGroup, scale) {
+    const startDot = setting.startDot;
 
-    if (lineSetting.wawe3Settings.wawe3Visibility) {
-        lineData.wawes.wawe3Data = createWawe(dataGraph, lineSetting.dots[lineSetting.startDot].value, lineSetting.dots[4].value, lineSetting.wawe3Settings.wawe3Length, lineSetting.startDot, scale);
-        linesGroup.wawe3.setData(lineData.wawes.wawe3Data);
-    } else {
-        lineData.wawes.wawe3Data = [];
-        linesGroup.wawe3.setData([]);
-    }
+    for (let n = 1; n <= WAVE_COUNT; n++) {
+        const waveSettings = setting[`wawe${n}Settings`];
+        let waveData = [];
 
-    if (lineSetting.wawe4Settings.wawe4Visibility) {
-        lineData.wawes.wawe4Data = createWawe(dataGraph, lineSetting.dots[lineSetting.startDot].value, lineSetting.dots[5].value, lineSetting.wawe4Settings.wawe4Length, lineSetting.startDot, scale);
-        linesGroup.wawe4.setData(lineData.wawes.wawe4Data);
-    } else {
-        lineData.wawes.wawe4Data = [];
-        linesGroup.wawe4.setData([]);
-    }
-
-    if (lineSetting.wawe5Settings.wawe5Visibility) {
-        lineData.wawes.wawe5Data = createWawe(dataGraph, lineSetting.dots[lineSetting.startDot].value, lineSetting.dots[6].value, lineSetting.wawe5Settings.wawe5Length, lineSetting.startDot, scale);
-        linesGroup.wawe5.setData(lineData.wawes.wawe5Data);
-    } else {
-        lineData.wawes.wawe5Data = [];
-        linesGroup.wawe5.setData([]);
-    }
-
-    if (lineSetting.level1Settings.level1Visibility) {
-        if (lineSetting.level1Settings.level1DirectionUp){
-            linesGroup.level1.setData(createHorizontalLine(dataGraph[lineSetting.dots[lineSetting.level1Settings.level1Dot].value].time, dataGraph[lineSetting.dots[lineSetting.level1Settings.level1Dot].value].close, lineSetting.level1Settings.level1Length * scale));
+        if (waveSettings[`wawe${n}Visibility`]) {
+            waveData = createWawe(
+                dataGraph,
+                setting.dots[startDot].value,
+                setting.dots[n + 1].value,          // хвиля 1 -> dots[2], ... хвиля 5 -> dots[6]
+                waveSettings[`wawe${n}Length`],
+                startDot,
+                scale
+            );
         }
-        else {
-            linesGroup.level1.setData(createHorizontalLine(dataGraph[lineSetting.dots[lineSetting.level1Settings.level1Dot].value].time, dataGraph[lineSetting.dots[lineSetting.level1Settings.level1Dot].value].open, lineSetting.level1Settings.level1Length * scale));
-        }
-    } else {
+
+        lineData.wawes[`wawe${n}Data`] = waveData;
+        linesGroup[`wawe${n}`].setData(waveData);
+    }
+}
+
+function renderLevel(dataGraph, setting, linesGroup, scale) {
+    const level = setting.level1Settings;
+
+    if (!level.level1Visibility) {
         linesGroup.level1.setData([]);
+        return;
     }
 
-    
-    const fibanachiVis = lineSetting.fibanachiSettings.fibanachiVisibility;
-    const fibanachiStart = lineSetting.dots[lineSetting.fibanachiSettings.fibanachiStart].value;
-    const fibanachiEnd = lineSetting.dots[lineSetting.fibanachiSettings.fibanachiEnd].value;
-    const fibanachiLen = lineSetting.fibanachiSettings.fibanachiLength;
+    const candle = dataGraph[setting.dots[level.level1Dot].value];
+    const price = level.level1DirectionUp ? candle.close : candle.open;
 
-    // createFibanachiLines(lineSetting.fibanachiSettings.fibanachiVisibility, true, linesGroup, dataGraph, lineSetting.dots[lineSetting.fibanachiSettings.fibanachiStart].value, lineSetting.dots[lineSetting.fibanachiSettings.fibanachiEnd].value, lineSetting.fibanachiSettings.fibanachiLength, scale);
-    console.log(lineData);
-    createFibanachiLines(fibanachiVis, true, linesGroup, lineData.fibanachi, dataGraph, fibanachiStart, fibanachiEnd, fibanachiLen, scale);
+    linesGroup.level1.setData(
+        createHorizontalLine(candle.time, price, level.level1Length * scale)
+    );
+}
+
+function renderFibonacci(dataGraph, setting, lineData, linesGroup, scale) {
+    const fib = setting.fibanachiSettings;
+
+    createFibanachiLines(
+        fib.fibanachiVisibility,
+        true,
+        linesGroup,
+        lineData.fibanachi,
+        dataGraph,
+        setting.dots[fib.fibanachiStart].value,
+        setting.dots[fib.fibanachiEnd].value,
+        fib.fibanachiLength,
+        scale
+    );
+}
+
+function renderLinesGroup(dataGraph, lineSetting, lineData, linesGroup, isActive, scale) {
+    renderWaves(dataGraph, lineSetting, lineData, linesGroup, scale);
+    renderLevel(dataGraph, lineSetting, linesGroup, scale);
+    renderFibonacci(dataGraph, lineSetting, lineData, linesGroup, scale);
 }
 
 
-calculateButton.addEventListener("click", () => {
-    onIntervalChange(currentInterval);
-    
-    if (autoPlac.checked) {
-        autoPlacement(localSettingByInterval[currentInterval].startDot, localSettingByInterval[currentInterval].dots, klinesData[currentInterval], zigzag.points);
-    }
+const stepOf = (interval) => globalSettingByInterval[interval].stepBetweenChart;
 
+// кнопки "показати/сховати" лінії старшого таймфрейму
+const HIGHER_TF_BUTTONS = {
+    "5m": graph5mVis,
+    "15m": graph15mVis,
+    "30m": graph30mVis,
+    "1h": graph1hVis,
+};
+
+function refreshDotsUI() {
     initStateFromDots();
     updateAllUI();
     updateAllMarkers();
-    
-    if (currentInterval === "1m") {
-        if (!graph5mVis.classList.contains('active')){
-            renderLinesGroup(klinesData["5m"], localSettingByInterval["5m"], localRenderDataByInterval["5m"], main.linesGroupByInterval["5m"], false, 5);
-        } else {
-            clearlinesGroup(main.linesGroupByInterval["5m"], localRenderDataByInterval["5m"]);
-        }
-            
-        if (!graph15mVis.classList.contains('active')){
-            renderLinesGroup(klinesData["15m"], localSettingByInterval["15m"], localRenderDataByInterval["15m"], main.linesGroupByInterval["15m"], false, 15);
-        } else {
-            clearlinesGroup(main.linesGroupByInterval["15m"], localRenderDataByInterval["15m"]);
-        }
+}
 
-        if (!graph30mVis.classList.contains('active')){
-            renderLinesGroup(klinesData["30m"], localSettingByInterval["30m"], localRenderDataByInterval["30m"], main.linesGroupByInterval["30m"], false, 30);
-        } else {
-            clearlinesGroup(main.linesGroupByInterval["30m"], localRenderDataByInterval["30m"]);
-        }
+function renderCurrentInterval() {
+    renderLinesGroup(
+        klinesData[currentInterval],
+        localSettingByInterval[currentInterval],
+        localRenderDataByInterval[currentInterval],
+        main.linesGroupByInterval[currentInterval],
+        true,
+        1
+    );
+}
 
-        if (!graph1hVis.classList.contains('active')){
-            renderLinesGroup(klinesData["1h"], localSettingByInterval["1h"], localRenderDataByInterval["1h"], main.linesGroupByInterval["1h"], false, 60);
+function renderHigherTimeframes() {
+    const currentStep = stepOf(currentInterval);
+
+    for (const interval of Object.keys(globalSettingByInterval)) {
+        if (interval === currentInterval) continue;
+
+        const linesGroup = main.linesGroupByInterval[interval];
+        const renderData = localRenderDataByInterval[interval];
+        const isHigher = stepOf(interval) > currentStep;
+        const isHidden = HIGHER_TF_BUTTONS[interval]?.classList.contains("active");
+
+        if (isHigher && !isHidden) {
+            renderLinesGroup(
+                klinesData[interval],
+                localSettingByInterval[interval],
+                renderData,
+                linesGroup,
+                false,
+                stepOf(interval) / currentStep
+            );
         } else {
-            clearlinesGroup(main.linesGroupByInterval["1h"], localRenderDataByInterval["1h"]);
+            // нижчі за поточний або сховані кнопкою
+            clearlinesGroup(linesGroup, renderData);
         }
     }
-    console.log(localRenderDataByInterval[currentInterval]);
-    renderLinesGroup(klinesData[currentInterval], localSettingByInterval[currentInterval], localRenderDataByInterval[currentInterval], main.linesGroupByInterval[currentInterval], true, 1);
+}
+
+// ховає кнопки тих таймфреймів, які не старші за поточний
+export function updateHigherTfButtons() {
+    const currentStep = stepOf(currentInterval);
+    for (const [interval, button] of Object.entries(HIGHER_TF_BUTTONS)) {
+        button.hidden = stepOf(interval) <= currentStep;
+    }
+}
+
+calculateButton.addEventListener("click", () => {
+    onIntervalChange(currentInterval);
+    const setting = localSettingByInterval[currentInterval];
+
+    if (autoPlac.checked) {
+        autoPlacement(setting.startDot, setting.dots, klinesData[currentInterval], zigzag.points);
+    }
+
+    refreshDotsUI();
+
+    renderHigherTimeframes();
+    renderCurrentInterval();
 
     if (autoSorting.checked) {
-        const sortedDot = autoSort(localSettingByInterval[currentInterval].dots, localRenderDataByInterval[currentInterval], localSettingByInterval[currentInterval].startDot);
-        initStateFromDots();
-        updateAllUI();
-        updateAllMarkers();
-
-        renderLinesGroup(klinesData[currentInterval], localSettingByInterval[currentInterval], localRenderDataByInterval[currentInterval], main.linesGroupByInterval[currentInterval], true, 1);
+        autoSort(setting.dots, localRenderDataByInterval[currentInterval], setting.startDot);
+        refreshDotsUI();
+        renderCurrentInterval();
     }
-    
-    console.log(localRenderDataByInterval[currentInterval]);
 
-    // createPivotPointLines(PivotPointStatus, renderSettings.pivotPointLength, PivotPointRegim); 
+    // createPivotPointLines(PivotPointStatus, renderSettings.pivotPointLength, PivotPointRegim);
 });
 
 // обнулення всіх ліній і хвиль
